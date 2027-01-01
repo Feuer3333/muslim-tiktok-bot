@@ -300,7 +300,7 @@ def build_beats(
                 lang="en",
                 display_en=dhikr_intro_en,
                 spoken_text=dhikr_intro_en,
-                label="WHISPER THIS TONIGHT",
+                label="PAUSE & REMEMBER",
                 pause_after_sec=0.35,
             )
         )

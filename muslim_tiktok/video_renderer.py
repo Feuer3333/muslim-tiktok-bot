@@ -216,8 +216,13 @@ def _lerp_color(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) ->
     )
 
 
-def _create_cinematic_backdrop(width: int, height: int, theme: dict[str, tuple[int, int, int]]) -> Image.Image:
-    """Create an atmospheric late-night backdrop: twilight sky, moon glow, hills & masjid silhouette."""
+def _create_cinematic_backdrop(
+    width: int,
+    height: int,
+    theme: dict[str, tuple[int, int, int]],
+    theme_name: str = "emerald",
+) -> Image.Image:
+    """Create an atmospheric backdrop adapted to the episode mood (twilight moon vs warm dawn/gold)."""
     col = Image.new("RGB", (1, height))
     px = col.load()
     mid_y = int(height * 0.48)
@@ -233,42 +238,49 @@ def _create_cinematic_backdrop(width: int, height: int, theme: dict[str, tuple[i
     draw = ImageDraw.Draw(overlay)
     accent = theme["accent"]
     horizon = theme["horizon"]
+    is_night_theme = theme_name in ("midnight", "emerald")
 
-    # 1. Soft dark top/bottom atmospheric cinema framing (no harsh rectangular cut!)
+    # 1. Soft dark top/bottom atmospheric cinema framing
     for step in range(28):
         a = max(0, int(90 * (1.0 - step / 28.0) ** 2))
         band_h = max(4, int(height * 0.008))
         draw.rectangle([0, step * band_h, width, (step + 1) * band_h], fill=(0, 0, 0, a))
         draw.rectangle([0, height - (step + 1) * band_h, width, height - step * band_h], fill=(0, 0, 0, a))
 
-    # 2. Warm radial atmospheric moonlight & central reading spotlight
-    moon_cx = int(width * 0.78)
-    moon_cy = int(height * 0.125)
-    for r_norm, alpha in [(0.30, 8), (0.21, 14), (0.14, 22), (0.085, 34)]:
-        r = int(width * r_norm)
-        draw.ellipse([moon_cx - r, moon_cy - r, moon_cx + r, moon_cy + r], fill=(accent[0], accent[1], accent[2], alpha))
+    # 2. Sky celestial motif: crescent moon on night themes, warm sunbeam aura on dawn/gold themes
+    if is_night_theme:
+        moon_cx = int(width * 0.78)
+        moon_cy = int(height * 0.125)
+        for r_norm, alpha in [(0.30, 8), (0.21, 14), (0.14, 22), (0.085, 34)]:
+            r = int(width * r_norm)
+            draw.ellipse([moon_cx - r, moon_cy - r, moon_cx + r, moon_cy + r], fill=(accent[0], accent[1], accent[2], alpha))
 
-    # Crisp luminous crescent moon (true alpha mask, completely unclipped)
-    mr = int(width * 0.044)
-    moon_mask = Image.new("L", (width, height), 0)
-    md = ImageDraw.Draw(moon_mask)
-    md.ellipse([moon_cx - mr, moon_cy - mr, moon_cx + mr, moon_cy + mr], fill=255)
-    cr = int(mr * 0.85)
-    md.ellipse(
-        [
-            moon_cx - int(mr * 0.36) - cr,
-            moon_cy - int(mr * 0.24) - cr,
-            moon_cx - int(mr * 0.36) + cr,
-            moon_cy - int(mr * 0.24) + cr,
-        ],
-        fill=0,
-    )
-    moon_layer = Image.new(
-        "RGBA",
-        (width, height),
-        (theme["accent_bright"][0], theme["accent_bright"][1], theme["accent_bright"][2], 235),
-    )
-    overlay.paste(moon_layer, (0, 0), moon_mask)
+        mr = int(width * 0.044)
+        moon_mask = Image.new("L", (width, height), 0)
+        md = ImageDraw.Draw(moon_mask)
+        md.ellipse([moon_cx - mr, moon_cy - mr, moon_cx + mr, moon_cy + mr], fill=255)
+        cr = int(mr * 0.85)
+        md.ellipse(
+            [
+                moon_cx - int(mr * 0.36) - cr,
+                moon_cy - int(mr * 0.24) - cr,
+                moon_cx - int(mr * 0.36) + cr,
+                moon_cy - int(mr * 0.24) + cr,
+            ],
+            fill=0,
+        )
+        moon_layer = Image.new(
+            "RGBA",
+            (width, height),
+            (theme["accent_bright"][0], theme["accent_bright"][1], theme["accent_bright"][2], 235),
+        )
+        overlay.paste(moon_layer, (0, 0), moon_mask)
+    else:
+        # Warm uplifting sunrise/golden-hour radiance at top center
+        sun_cx, sun_cy = width // 2, int(height * 0.12)
+        for r_norm, alpha in [(0.52, 8), (0.36, 13), (0.22, 18), (0.11, 24)]:
+            r = int(width * r_norm)
+            draw.ellipse([sun_cx - r, sun_cy - r, sun_cx + r, sun_cy + r], fill=(accent[0], accent[1], accent[2], alpha))
 
     # Central soft aura behind text for depth & emotion
     cx, cy = width // 2, int(height * 0.46)
@@ -705,11 +717,20 @@ def render_tiktok_video(
         "tiny": _load_font("sans_regular", max(12, int(20 * scale))),
     }
 
-    base_bg = _create_cinematic_backdrop(width, height, theme)
+    base_bg = _create_cinematic_backdrop(width, height, theme, theme_name=script.theme)
     rng = random.Random(hash(script.topic_id) & 0xFFFFFFFF)
-    stars = [(rng.uniform(0.05, 0.95), rng.uniform(0.06, 0.34), rng.uniform(0, 6.28), rng.uniform(1.6, 3.8)) for _ in range(32)]
-    rain_drops = [(rng.uniform(0.0, 1.0), rng.uniform(0.0, 1.0), rng.uniform(0.18, 0.34), rng.uniform(28, 54)) for _ in range(28)]
-    embers = [(rng.uniform(0.08, 0.92), rng.uniform(0.0, 1.0), rng.uniform(0.012, 0.028), rng.uniform(2.5, 6.5)) for _ in range(22)]
+    is_night_theme = script.theme in ("midnight", "emerald")
+    stars = (
+        [(rng.uniform(0.05, 0.95), rng.uniform(0.06, 0.34), rng.uniform(0, 6.28), rng.uniform(1.6, 3.8)) for _ in range(32)]
+        if is_night_theme
+        else [(rng.uniform(0.08, 0.92), rng.uniform(0.08, 0.28), rng.uniform(0, 6.28), rng.uniform(1.4, 2.8)) for _ in range(12)]
+    )
+    rain_drops = (
+        [(rng.uniform(0.0, 1.0), rng.uniform(0.0, 1.0), rng.uniform(0.18, 0.34), rng.uniform(28, 54)) for _ in range(28)]
+        if is_night_theme
+        else []
+    )
+    embers = [(rng.uniform(0.08, 0.92), rng.uniform(0.0, 1.0), rng.uniform(0.012, 0.028), rng.uniform(2.5, 6.5)) for _ in range(26)]
 
     with av.open(str(out_mp4), mode="w", format="mp4", options={"movflags": "+faststart"}) as output:
         video_stream = output.add_stream("libx264", rate=fps)
