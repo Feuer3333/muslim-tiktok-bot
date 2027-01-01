@@ -1,14 +1,16 @@
 """Audio & Voiceover generator for Muslim TikTok videos.
 
-Supports:
-  1. ElevenLabs TTS API (if ELEVENLABS_API_KEY is configured)
-  2. OpenAI TTS API (if OPENAI_API_KEY is configured)
-  3. Custom user audio file (e.g. halal acapella / recorded narration)
-  4. Built-in gentle natural rain/breeze ambient WAV fallback (no musical instruments)
+Supports (in priority order):
+  1. Custom user audio file (--audio-file)
+  2. ElevenLabs TTS API (if ELEVENLABS_API_KEY is configured)
+  3. OpenAI TTS API (if OPENAI_API_KEY is configured)
+  4. Microsoft Edge Neural TTS via `edge-tts` (FREE English voiceover, no API key needed!)
+  5. Built-in gentle natural rain/breeze ambient WAV fallback (offline, no musical instruments)
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import random
@@ -26,7 +28,7 @@ from .config import Settings
 class AudioAsset:
     path: Path
     duration_sec: float
-    provider: str  # "elevenlabs" | "openai_tts" | "custom" | "ambient_fallback"
+    provider: str  # "elevenlabs" | "openai_tts" | "edge_tts" | "custom" | "ambient_fallback"
 
 
 def _probe_audio_duration(audio_path: Path) -> float:
@@ -39,12 +41,38 @@ def _probe_audio_duration(audio_path: Path) -> float:
         stream = container.streams.audio[0]
         if stream.duration and stream.time_base:
             return float(stream.duration * stream.time_base)
-        # Fallback: decode frames
         total_samples = 0
         sample_rate = stream.rate or 44100
         for frame in container.decode(audio=0):
             total_samples += frame.samples
         return total_samples / float(sample_rate)
+
+
+def _generate_edge_tts(text: str, out_path: Path, settings: Settings) -> AudioAsset | None:
+    """Generate a natural English neural voiceover for free using Microsoft Edge TTS."""
+    try:
+        import edge_tts
+    except ImportError:
+        return None
+
+    mp3_path = out_path.with_suffix(".mp3")
+
+    async def _run() -> None:
+        communicate = edge_tts.Communicate(
+            text=text,
+            voice=settings.edge_tts_voice,
+            rate=settings.edge_tts_rate,
+        )
+        await communicate.save(str(mp3_path))
+
+    try:
+        asyncio.run(_run())
+        if not mp3_path.is_file() or mp3_path.stat().st_size < 1024:
+            return None
+        duration = _probe_audio_duration(mp3_path)
+        return AudioAsset(path=mp3_path, duration_sec=max(duration, 10.0), provider="edge_tts")
+    except Exception:
+        return None
 
 
 def _generate_openai_tts(text: str, out_path: Path, settings: Settings) -> AudioAsset | None:
@@ -108,16 +136,11 @@ def _generate_elevenlabs_tts(text: str, out_path: Path, settings: Settings) -> A
 
 
 def generate_calm_rain_ambient_wav(out_path: Path, duration_sec: float = 24.0, sample_rate: int = 24000) -> AudioAsset:
-    """Synthesize a soft, instrument-free natural night-rain / breeze ambient WAV.
-
-    Uses filtered pink/brown noise so videos remain culturally appropriate
-    (no musical instruments) even when running completely offline without a TTS key.
-    """
+    """Synthesize a soft, instrument-free natural night-rain / breeze ambient WAV."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     n_samples = int(duration_sec * sample_rate)
     rng = random.Random(42)
 
-    # One-pole low-pass filtered noise (soft rain / gentle wind texture)
     state1 = 0.0
     state2 = 0.0
     alpha = 0.08
@@ -128,11 +151,9 @@ def generate_calm_rain_ambient_wav(out_path: Path, duration_sec: float = 24.0, s
         white = rng.uniform(-1.0, 1.0)
         state1 = state1 + alpha * (white - state1)
         state2 = state2 + (alpha * 0.5) * (state1 - state2)
-        # Subtle natural swell
         swell = 0.85 + 0.15 * math.sin(2.0 * math.pi * i / (sample_rate * 7.0))
         sample = state2 * 0.28 * swell
 
-        # Smooth fade in & fade out
         if i < fade_samples:
             sample *= i / float(max(fade_samples, 1))
         elif i > n_samples - fade_samples:
@@ -157,7 +178,7 @@ def build_audio_track(
     custom_audio: Path | None = None,
     target_duration_sec: float = 24.0,
 ) -> AudioAsset:
-    """Resolve the best available audio track for the video."""
+    """Resolve the best available English voiceover track for the video."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     if custom_audio and custom_audio.is_file():
@@ -172,6 +193,10 @@ def build_audio_track(
         return asset
 
     asset = _generate_openai_tts(narration_text, out_path, settings)
+    if asset:
+        return asset
+
+    asset = _generate_edge_tts(narration_text, out_path, settings)
     if asset:
         return asset
 

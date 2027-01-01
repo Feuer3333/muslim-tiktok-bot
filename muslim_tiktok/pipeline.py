@@ -103,12 +103,13 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--verify-quran", action="store_true", help="Cross-check verse text live via Quran.com API.")
     gen.add_argument("--audio-file", type=Path, default=None, help="Optional custom voiceover/nasheed audio file.")
 
-    auth = sub.add_parser("auth-server", help="Run one-time local OAuth 2.0 callback server to connect TikTok.")
-    auth.add_argument(
-        "--scopes",
-        default="user.info.basic,video.upload,video.publish",
-        help="Comma-separated TikTok scopes (default: user.info.basic,video.upload,video.publish).",
-    )
+    for auth_cmd in ("auth", "auth-server"):
+        auth = sub.add_parser(auth_cmd, help="Connect your TikTok account via OAuth 2.0.")
+        auth.add_argument(
+            "--scopes",
+            default="user.info.basic,video.upload",
+            help="Comma-separated TikTok scopes (default: user.info.basic,video.upload; add ,video.publish for Direct Post).",
+        )
 
     up = sub.add_parser("upload", help="Upload an existing MP4 to TikTok via Content Posting API v2.")
     up.add_argument("--video", type=Path, required=True, help="Path to MP4 file.")
@@ -139,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{i:02d}. {topic.id:<26} | {topic.category:<26} | {topic.verse_ref}")
         return 0
 
-    if args.command == "auth-server":
+    if args.command in ("auth", "auth-server"):
         scopes = tuple(s.strip() for s in args.scopes.split(",") if s.strip())
         run_oauth_login_flow(settings, scopes=scopes)
         return 0

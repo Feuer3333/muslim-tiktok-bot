@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TikTok Authorization — DailyDeen Calm</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(180deg, #061c1a 0%, #0a302a 55%, #041012 100%);
+      color: #f4f7f6;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      max-width: 620px;
+      width: 100%;
+      background: rgba(11, 44, 40, 0.94);
+      border: 1px solid rgba(232, 193, 112, 0.4);
+      border-radius: 18px;
+      padding: 32px;
+      text-align: center;
+    }
+    h1 { color: #e8c170; margin-top: 0; }
+    p { color: #b9d1cb; line-height: 1.6; }
+    .code-box {
+      background: #041312;
+      border: 1px solid rgba(232, 193, 112, 0.45);
+      border-radius: 12px;
+      padding: 14px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.92rem;
+      color: #f8dd9e;
+      word-break: break-all;
+      margin: 18px 0;
+      user-select: all;
+    }
+    button {
+      background: #e8c170;
+      color: #061c1a;
+      border: none;
+      border-radius: 999px;
+      padding: 12px 26px;
+      font-weight: 700;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    button:hover { background: #f4d286; }
+    .status { margin-top: 12px; font-size: 0.92rem; color: #90e0c4; min-height: 1.2em; }
+    .err { color: #ff9c9c; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1 id="title">TikTok Connected!</h1>
+    <p id="desc">Copy the authorization code below and paste it into your CMD / Terminal window to finish setup.</p>
+    <div id="codeBox" class="code-box" style="display:none;"></div>
+    <button id="copyBtn" style="display:none;" type="button">Copy Code</button>
+    <div id="status" class="status"></div>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("code");
+    const error = params.get("error");
+    const errorDesc = params.get("error_description");
+
+    const titleEl = document.getElementById("title");
+    const descEl = document.getElementById("desc");
+    const codeBox = document.getElementById("codeBox");
+    const copyBtn = document.getElementById("copyBtn");
+    const statusEl = document.getElementById("status");
+
+    if (error) {
+      titleEl.textContent = "Authorization Failed";
+      descEl.className = "err";
+      descEl.textContent = error + (errorDesc ? ": " + errorDesc : "");
+    } else if (code) {
+      codeBox.textContent = code;
+      codeBox.style.display = "block";
+      copyBtn.style.display = "inline-block";
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(code);
+          statusEl.textContent = "Copied! Now paste it into CMD and press Enter.";
+        } catch {
+          statusEl.textContent = "Select the code box above and press Ctrl+C.";
+        }
+      });
+    } else {
+      titleEl.textContent = "Waiting for TikTok Redirect";
+      descEl.textContent = "This page is the official OAuth Redirect URI for DailyDeen Calm. Start `python -m muslim_tiktok.pipeline auth` in your terminal to begin.";
+    }
+  </script>
+</body>
+</html>

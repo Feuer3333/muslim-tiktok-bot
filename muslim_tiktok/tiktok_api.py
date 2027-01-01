@@ -151,25 +151,33 @@ class TikTokClient:
     # ------------------------------------------------------------------
     # OAuth 2.0 + Token Lifecycle
     # ------------------------------------------------------------------
+    @staticmethod
+    def _is_loopback_uri(uri: str) -> bool:
+        host = (urllib.parse.urlparse(uri).hostname or "").lower()
+        return host in ("localhost", "127.0.0.1")
+
     def build_authorization_url(
         self,
         scopes: tuple[str, ...] = ("user.info.basic", "video.upload", "video.publish"),
     ) -> dict[str, str]:
-        """Generate OAuth 2.0 authorization URL + PKCE verifier & CSRF state."""
+        """Generate OAuth 2.0 authorization URL (Web flow for HTTPS, PKCE Desktop flow for loopback)."""
         if not self.settings.tiktok_client_key:
             raise TikTokAPIError("TIKTOK_CLIENT_KEY is not set in environment or .env")
 
         state = secrets.token_urlsafe(24)
-        verifier, challenge = generate_pkce_pair()
-        params = {
+        params: dict[str, str] = {
             "client_key": self.settings.tiktok_client_key,
             "scope": ",".join(scopes),
             "response_type": "code",
             "redirect_uri": self.settings.tiktok_redirect_uri,
             "state": state,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
         }
+        verifier = ""
+        if self._is_loopback_uri(self.settings.tiktok_redirect_uri):
+            verifier, challenge = generate_pkce_pair()
+            params["code_challenge"] = challenge
+            params["code_challenge_method"] = "S256"
+
         url = f"{AUTH_URL}?{urllib.parse.urlencode(params)}"
         return {"url": url, "state": state, "code_verifier": verifier}
 

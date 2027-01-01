@@ -125,15 +125,34 @@ class TestMuslimTikTokPipeline(unittest.TestCase):
             self.assertEqual(dry["endpoint"], INBOX_INIT_URL)
             self.assertEqual(dry["payload"]["source_info"]["video_size"], mp4.stat().st_size)
 
-    def test_oauth_url_generation_contains_pkce_and_scopes(self) -> None:
-        settings = Settings(tiktok_client_key="my_client_key", tiktok_redirect_uri="http://localhost:8765/callback")
-        client = TikTokClient(settings)
-        auth = client.build_authorization_url()
-        self.assertIn("client_key=my_client_key", auth["url"])
-        self.assertIn("code_challenge_method=S256", auth["url"])
-        self.assertIn("video.upload", auth["url"])
-        self.assertIn("video.publish", auth["url"])
-        self.assertTrue(auth["code_verifier"])
+    def test_oauth_url_generation_web_and_desktop_modes(self) -> None:
+        from muslim_tiktok.oauth_server import extract_code_from_input
+
+        # Web HTTPS redirect -> no PKCE parameters
+        web_settings = Settings(
+            tiktok_client_key="my_client_key",
+            tiktok_redirect_uri="https://feuer3333.github.io/muslim-tiktok-bot/callback.html",
+        )
+        web_auth = TikTokClient(web_settings).build_authorization_url()
+        self.assertIn("client_key=my_client_key", web_auth["url"])
+        self.assertNotIn("code_challenge", web_auth["url"])
+        self.assertEqual(web_auth["code_verifier"], "")
+
+        # Desktop loopback redirect -> hex SHA256 PKCE
+        desk_settings = Settings(
+            tiktok_client_key="my_client_key",
+            tiktok_redirect_uri="http://127.0.0.1:8765/callback/",
+        )
+        desk_auth = TikTokClient(desk_settings).build_authorization_url()
+        self.assertIn("code_challenge_method=S256", desk_auth["url"])
+        self.assertTrue(desk_auth["code_verifier"])
+
+        # Code extraction works for both raw codes and full callback URLs
+        self.assertEqual(
+            extract_code_from_input("https://feuer3333.github.io/muslim-tiktok-bot/callback.html?code=abc123&state=xyz"),
+            "abc123",
+        )
+        self.assertEqual(extract_code_from_input("abc123"), "abc123")
 
 
 if __name__ == "__main__":
