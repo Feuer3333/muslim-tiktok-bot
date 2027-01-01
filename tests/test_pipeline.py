@@ -223,6 +223,18 @@ class TestMuslimTikTokPipeline(unittest.TestCase):
                 generated_with_ai=True,
             )
 
+    def test_kinetic_phrase_chunking_and_scene_variants(self) -> None:
+        from muslim_tiktok.broll import apply_ken_burns, create_scene_backdrop
+        from muslim_tiktok.video_renderer import THEMES, chunk_kinetic_phrases
+
+        chunks = chunk_kinetic_phrases("Don't scroll. If your chest feels heavy right now, pause and listen.".split(), max_words=4)
+        self.assertGreaterEqual(len(chunks), 3)
+        self.assertEqual(" ".join(chunks[0]), "Don't scroll.")
+        for variant in range(6):
+            over = create_scene_backdrop(180, 320, THEMES["gold"], "gold", variant)
+            kb = apply_ken_burns(over, 180, 320, progress=0.5, variant=variant)
+            self.assertEqual(kb.size, (180, 320))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -266,17 +266,17 @@ def build_beats(
             spoken_text=hook,
             label=f"{category.upper()}  •  {episode}",
             sublabel="PAUSE FOR A MOMENT",
-            pause_after_sec=0.55,  # Dramatic breath before Qari recitation drops
+            pause_after_sec=0.40,  # Crisp dramatic breath before Qari recitation drops
         ),
         ScriptBeat(
             kind="quran",
             lang="quran",
             display_en=f"“{verse_text}”",
             display_ar=verse_arabic,
-            spoken_text=verse_arabic,  # Fallback if offline; live uses real Qari MP3!
+            spoken_text=verse_arabic,
             label=verse_ref,
             sublabel="LISTEN WITH YOUR HEART",
-            pause_after_sec=0.60,  # Let the Quranic recitation resonate
+            pause_after_sec=0.45,
             quran_ayahs=list(quran_ayahs),
         ),
     ]
@@ -289,7 +289,7 @@ def build_beats(
                 display_en=seg,
                 spoken_text=seg,
                 label=f"{category.upper()}  •  {episode}",
-                pause_after_sec=0.35,
+                pause_after_sec=0.22,
             )
         )
 
@@ -301,7 +301,7 @@ def build_beats(
                 display_en=dhikr_intro_en,
                 spoken_text=dhikr_intro_en,
                 label="PAUSE & REMEMBER",
-                pause_after_sec=0.35,
+                pause_after_sec=0.24,
             )
         )
 
@@ -312,10 +312,10 @@ def build_beats(
                 lang="ar",
                 display_en=f"“{dhikr_translation}”",
                 display_ar=dhikr_arabic,
-                spoken_text=dhikr_arabic,  # Spoken by native Arabic neural voice (ar-SA-HamedNeural)
+                spoken_text=dhikr_arabic,
                 label="REMEMBER ALLAH",
                 sublabel="NATIVE ARABIC DHIKR",
-                pause_after_sec=0.55,
+                pause_after_sec=0.40,
             )
         )
 
@@ -326,7 +326,7 @@ def build_beats(
             display_en=cta,
             spoken_text=cta,
             label="SAVE & SHARE THE KHAYR",
-            pause_after_sec=0.50,
+            pause_after_sec=0.30,
         )
     )
     return beats
