@@ -71,19 +71,34 @@ FONT_CANDIDATES = {
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/calibrib.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
     ),
     "sans_regular": (
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "C:/Windows/Fonts/calibri.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
     ),
     "serif_bold": (
         "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+        "C:/Windows/Fonts/georgiab.ttf",
+        "C:/Windows/Fonts/timesbd.ttf",
+        "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
     ),
     "serif_italic": (
         "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        "C:/Windows/Fonts/georgiai.ttf",
+        "C:/Windows/Fonts/timesi.ttf",
+        "C:/Windows/Fonts/georgia.ttf",
+        "/System/Library/Fonts/Supplemental/Georgia Italic.ttf",
     ),
 }
 
@@ -92,7 +107,10 @@ def _load_font(style: str, size: int) -> ImageFont.FreeTypeFont | ImageFont.Imag
     for path in FONT_CANDIDATES.get(style, ()):
         if Path(path).is_file():
             return ImageFont.truetype(path, size=size)
-    return ImageFont.load_default()
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 @dataclass
@@ -481,18 +499,19 @@ def render_tiktok_video(
         for _ in range(28)
     ]
 
-    with av.open(str(out_mp4), mode="w", format="mp4") as output:
+    with av.open(str(out_mp4), mode="w", format="mp4", options={"movflags": "+faststart"}) as output:
         video_stream = output.add_stream("libx264", rate=fps)
         video_stream.width = width
         video_stream.height = height
         video_stream.pix_fmt = "yuv420p"
-        video_stream.options = {"preset": "veryfast", "crf": "23", "movflags": "+faststart"}
+        video_stream.options = {"preset": "veryfast", "crf": "23"}
 
         audio_stream = output.add_stream("aac", rate=44100)
         audio_stream.bit_rate = 128000
 
         # 1. Encode video frames
         scene_idx = 0
+        next_pct = 25
         for frame_i in range(total_frames):
             t = frame_i / float(fps)
             while scene_idx + 1 < len(scenes) and t >= scenes[scene_idx].end_sec:
@@ -511,6 +530,10 @@ def render_tiktok_video(
             av_frame = av.VideoFrame.from_image(pil_img)
             for packet in video_stream.encode(av_frame):
                 output.mux(packet)
+            pct = int(((frame_i + 1) / max(total_frames, 1)) * 100)
+            if pct >= next_pct:
+                print(f"[Video] Rendering {pct}%...", flush=True)
+                next_pct += 25
 
         for packet in video_stream.encode():
             output.mux(packet)
