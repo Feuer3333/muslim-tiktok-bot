@@ -68,7 +68,7 @@ class Settings:
     video_width: int = 1080
     video_height: int = 1920
     video_fps: int = 30
-    brand_handle: str = "@DailyDeenCalm"
+    brand_handle: str = "@sakina_deen_content"
 
     @classmethod
     def from_env(cls, env_path: Path | None = None) -> "Settings":
@@ -103,5 +103,5 @@ class Settings:
             video_width=int(os.getenv("VIDEO_WIDTH", "1080")),
             video_height=int(os.getenv("VIDEO_HEIGHT", "1920")),
             video_fps=int(os.getenv("VIDEO_FPS", "30")),
-            brand_handle=os.getenv("BRAND_HANDLE", "@DailyDeenCalm"),
+            brand_handle=os.getenv("BRAND_HANDLE", "@sakina_deen_content"),
         )

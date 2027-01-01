@@ -43,7 +43,7 @@ jobs:
           TIKTOK_IS_AIGC: "true"
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
-          BRAND_HANDLE: ${{ vars.BRAND_HANDLE || '@DailyDeenCalm' }}
+          BRAND_HANDLE: ${{ vars.BRAND_HANDLE || '@sakina_deen_content' }}
         run: |
           ARGS=""
           if [ -n "${{ github.event.inputs.topic }}" ]; then
