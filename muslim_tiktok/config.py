@@ -1,0 +1,84 @@
+"""Configuration loader for Muslim TikTok Automation pipeline."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def load_dotenv(env_path: Path | None = None) -> None:
+    """Load key=value pairs from a local .env file without overriding existing env vars."""
+    path = env_path or Path(".env")
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+@dataclass
+class Settings:
+    """Runtime settings loaded from environment variables and .env."""
+
+    # TikTok Developer App credentials (https://developers.tiktok.com)
+    tiktok_client_key: str = ""
+    tiktok_client_secret: str = ""
+    tiktok_redirect_uri: str = "http://localhost:8765/callback/"
+    tiktok_token_file: Path = field(default_factory=lambda: Path("state/tiktok_tokens.json"))
+
+    # Posting behavior: "draft" (Inbox / video.upload) or "direct" (Direct Post / video.publish)
+    tiktok_post_mode: str = "draft"
+    # Privacy level for Direct Post: SELF_ONLY (required before TikTok audit) or PUBLIC_TO_EVERYONE
+    tiktok_privacy_level: str = "SELF_ONLY"
+    # Always disclose AI-generated content per TikTok policy
+    tiktok_is_aigc: bool = True
+
+    # Optional AI providers for script variation & voiceover
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
+    openai_tts_voice: str = "onyx"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    elevenlabs_api_key: str = ""
+    elevenlabs_voice_id: str = "pNInz6obpgDQGcFmaJgB"  # Adam (deep calm voice)
+
+    # Video rendering settings
+    output_dir: Path = field(default_factory=lambda: Path("output"))
+    state_dir: Path = field(default_factory=lambda: Path("state"))
+    video_width: int = 1080
+    video_height: int = 1920
+    video_fps: int = 30
+    brand_handle: str = "@DailyDeenCalm"
+
+    @classmethod
+    def from_env(cls, env_path: Path | None = None) -> "Settings":
+        load_dotenv(env_path)
+        return cls(
+            tiktok_client_key=os.getenv("TIKTOK_CLIENT_KEY", ""),
+            tiktok_client_secret=os.getenv("TIKTOK_CLIENT_SECRET", ""),
+            tiktok_redirect_uri=os.getenv("TIKTOK_REDIRECT_URI", "http://localhost:8765/callback/"),
+            tiktok_token_file=Path(os.getenv("TIKTOK_TOKEN_FILE", "state/tiktok_tokens.json")),
+            tiktok_post_mode=os.getenv("TIKTOK_POST_MODE", "draft").lower(),
+            tiktok_privacy_level=os.getenv("TIKTOK_PRIVACY_LEVEL", "SELF_ONLY"),
+            tiktok_is_aigc=os.getenv("TIKTOK_IS_AIGC", "true").lower() in ("1", "true", "yes"),
+            openai_api_key=os.getenv("OPENAI_API_KEY", ""),
+            openai_model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+            openai_tts_voice=os.getenv("OPENAI_TTS_VOICE", "onyx"),
+            gemini_api_key=os.getenv("GEMINI_API_KEY", ""),
+            gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY", ""),
+            elevenlabs_voice_id=os.getenv("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB"),
+            output_dir=Path(os.getenv("OUTPUT_DIR", "output")),
+            state_dir=Path(os.getenv("STATE_DIR", "state")),
+            video_width=int(os.getenv("VIDEO_WIDTH", "1080")),
+            video_height=int(os.getenv("VIDEO_HEIGHT", "1920")),
+            video_fps=int(os.getenv("VIDEO_FPS", "30")),
+            brand_handle=os.getenv("BRAND_HANDLE", "@DailyDeenCalm"),
+        )

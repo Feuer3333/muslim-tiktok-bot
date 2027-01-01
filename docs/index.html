@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DailyDeen Calm — Islamic Reminders for TikTok</title>
+  <style>
+    :root {
+      --bg: #061c1a;
+      --card: #0b2c28;
+      --gold: #e8c170;
+      --text: #f4f7f6;
+      --muted: #b0cac4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(180deg, #061c1a 0%, #0a302a 50%, #041012 100%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .container {
+      max-width: 720px;
+      width: 100%;
+      background: rgba(11, 44, 40, 0.9);
+      border: 1px solid rgba(232, 193, 112, 0.35);
+      border-radius: 20px;
+      padding: 40px 32px;
+      text-align: center;
+    }
+    .icon {
+      width: 96px;
+      height: 96px;
+      border-radius: 22px;
+      border: 2px solid rgba(232, 193, 112, 0.5);
+      margin-bottom: 18px;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 2rem;
+      color: var(--gold);
+    }
+    p {
+      color: var(--muted);
+      line-height: 1.65;
+      margin: 0 auto 20px;
+      max-width: 560px;
+    }
+    .features {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 14px;
+      margin: 28px 0;
+      text-align: left;
+    }
+    .feat {
+      background: rgba(6, 28, 26, 0.7);
+      border: 1px solid rgba(232, 193, 112, 0.2);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .feat h3 {
+      margin: 0 0 6px;
+      font-size: 1rem;
+      color: var(--gold);
+    }
+    .feat p {
+      margin: 0;
+      font-size: 0.9rem;
+    }
+    .links {
+      display: flex;
+      gap: 16px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-top: 24px;
+    }
+    a.btn {
+      display: inline-block;
+      padding: 10px 20px;
+      border-radius: 999px;
+      border: 1px solid var(--gold);
+      color: var(--gold);
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.95rem;
+    }
+    a.btn:hover {
+      background: var(--gold);
+      color: #061c1a;
+    }
+    footer {
+      margin-top: 28px;
+      font-size: 0.85rem;
+      color: #82a39c;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <img class="icon" src="app-icon-1024.png" alt="DailyDeen Calm App Icon" />
+    <h1>DailyDeen Calm</h1>
+    <p>
+      DailyDeen Calm is a creator publishing tool that helps produce and upload uplifting,
+      verified English Islamic reminder videos to TikTok using TikTok's official Content Posting API.
+    </p>
+
+    <section class="features">
+      <div class="feat">
+        <h3>Verified Citations</h3>
+        <p>Quranic reminders are anchored to authentic Surah and Ayah references.</p>
+      </div>
+      <div class="feat">
+        <h3>Transparent AI Labels</h3>
+        <p>All AI-assisted videos are clearly disclosed via TikTok's AIGC setting.</p>
+      </div>
+      <div class="feat">
+        <h3>Creator Control</h3>
+        <p>Creators authorize via official TikTok OAuth and choose Draft or Direct publishing.</p>
+      </div>
+    </section>
+
+    <nav class="links">
+      <a class="btn" href="terms.html">Terms of Service</a>
+      <a class="btn" href="privacy.html">Privacy Policy</a>
+    </nav>
+
+    <footer>
+      &copy; 2027 DailyDeen Calm. Built with the official TikTok Content Posting API.
+    </footer>
+  </main>
+</body>
+</html>

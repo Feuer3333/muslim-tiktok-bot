@@ -1,0 +1,62 @@
+name: Daily Muslim TikTok Upload
+
+on:
+  schedule:
+    # Runs daily at 16:00 UTC (peak evening UK/EU & midday US engagement)
+    - cron: "0 16 * * *"
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Optional specific topic ID (leave blank for auto-rotation)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Run in dry-run mode (generates video without uploading to TikTok)"
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  generate-and-upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies & fonts
+        run: |
+          sudo apt-get update && sudo apt-get install -y fonts-liberation
+          pip install -r requirements.txt
+
+      - name: Run daily generation & TikTok API upload
+        env:
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          TIKTOK_POST_MODE: ${{ vars.TIKTOK_POST_MODE || 'draft' }}
+          TIKTOK_PRIVACY_LEVEL: ${{ vars.TIKTOK_PRIVACY_LEVEL || 'SELF_ONLY' }}
+          TIKTOK_IS_AIGC: "true"
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          BRAND_HANDLE: ${{ vars.BRAND_HANDLE || '@DailyDeenCalm' }}
+        run: |
+          ARGS=""
+          if [ -n "${{ github.event.inputs.topic }}" ]; then
+            ARGS="$ARGS --topic ${{ github.event.inputs.topic }}"
+          fi
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          python -m muslim_tiktok.pipeline run-daily $ARGS
+
+      - name: Upload rendered video as GitHub Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiktok-video-${{ github.run_number }}
+          path: output/
+          retention-days: 7

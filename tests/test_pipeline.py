@@ -1,0 +1,140 @@
+"""Unit and end-to-end tests for Muslim TikTok Automation pipeline."""
+
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import av
+
+from muslim_tiktok.config import Settings
+from muslim_tiktok.content_library import CURATED_TOPICS
+from muslim_tiktok.pipeline import generate_video_bundle, upload_video_bundle
+from muslim_tiktok.script_generator import generate_script, mark_topic_used, pick_next_topic
+from muslim_tiktok.tiktok_api import (
+    DIRECT_INIT_URL,
+    INBOX_INIT_URL,
+    TikTokAPIError,
+    TikTokClient,
+    compute_upload_chunks,
+)
+
+
+class TestMuslimTikTokPipeline(unittest.TestCase):
+    def test_all_curated_topics_have_verified_refs_and_english_hooks(self) -> None:
+        self.assertGreaterEqual(len(CURATED_TOPICS), 8)
+        for topic in CURATED_TOPICS:
+            self.assertTrue(topic.hook.strip())
+            self.assertTrue(topic.verse_text.strip())
+            self.assertIn("Surah", topic.verse_ref)
+            self.assertIn(":", topic.quran_verse_key)
+            self.assertGreaterEqual(len(topic.body_segments), 3)
+            self.assertGreaterEqual(len(topic.hashtags), 4)
+
+    def test_topic_rotation_cycles_without_duplicates(self) -> None:
+        with TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            seen = []
+            for _ in range(len(CURATED_TOPICS)):
+                t = pick_next_topic(state_dir)
+                seen.append(t.id)
+                mark_topic_used(state_dir, t.id)
+            self.assertEqual(len(seen), len(set(seen)))
+            # Wraps back to first topic after full cycle
+            self.assertEqual(pick_next_topic(state_dir).id, CURATED_TOPICS[0].id)
+
+    def test_chunk_plan_single_and_multi_chunk(self) -> None:
+        small = compute_upload_chunks(5 * 1024 * 1024)
+        self.assertEqual(small.total_chunk_count, 1)
+        self.assertEqual(small.chunk_size, 5 * 1024 * 1024)
+        self.assertEqual(small.ranges, [(0, 5 * 1024 * 1024 - 1)])
+
+        large_size = 75 * 1024 * 1024  # 75 MB -> 7 chunks of 10MB, final chunk 15MB
+        large = compute_upload_chunks(large_size)
+        self.assertEqual(large.total_chunk_count, 7)
+        self.assertEqual(large.ranges[0], (0, 10 * 1024 * 1024 - 1))
+        self.assertEqual(large.ranges[-1][1], large_size - 1)
+
+    def test_direct_post_sets_is_aigc_and_validates_privacy(self) -> None:
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_mp4 = tmp_path / "sample.mp4"
+            fake_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 1024)
+
+            settings = Settings(
+                tiktok_client_key="test_key",
+                tiktok_client_secret="test_secret",
+                tiktok_post_mode="direct",
+                tiktok_privacy_level="PUBLIC_TO_EVERYONE",
+                tiktok_is_aigc=True,
+                tiktok_token_file=tmp_path / "tokens.json",
+            )
+            client = TikTokClient(settings)
+
+            # Dry run checks payload structure and is_aigc=True
+            dry = client.post_video_direct(fake_mp4, title="Peace #Islam", dry_run=True)
+            self.assertEqual(dry["endpoint"], DIRECT_INIT_URL)
+            self.assertTrue(dry["payload"]["post_info"]["is_aigc"])
+            self.assertEqual(dry["payload"]["post_info"]["privacy_level"], "PUBLIC_TO_EVERYONE")
+
+            # Live mocked call rejects disallowed privacy level before init
+            with patch.object(client, "get_valid_access_token", return_value="fake_tok"), patch.object(
+                client,
+                "query_creator_info",
+                return_value={"privacy_level_options": ["SELF_ONLY"]},
+            ):
+                with self.assertRaises(TikTokAPIError) as ctx:
+                    client.post_video_direct(fake_mp4, title="Peace", privacy_level="PUBLIC_TO_EVERYONE")
+                self.assertEqual(ctx.exception.code, "privacy_level_option_mismatch")
+
+    def test_end_to_end_video_render_and_dry_run_upload(self) -> None:
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            # Use compact resolution & low fps in unit test for fast CI verification
+            settings = Settings(
+                output_dir=tmp_path / "output",
+                state_dir=tmp_path / "state",
+                video_width=360,
+                video_height=640,
+                video_fps=8,
+                tiktok_post_mode="draft",
+            )
+            meta = generate_video_bundle(settings, topic_id="anxiety_ease_94_5", use_ai=False)
+            mp4 = Path(meta["video_path"])
+            self.assertTrue(mp4.is_file())
+            self.assertGreater(mp4.stat().st_size, 20_000)
+
+            # Verify valid MP4 with both H.264 video & AAC audio streams using PyAV
+            with av.open(str(mp4)) as container:
+                self.assertEqual(len(container.streams.video), 1)
+                self.assertEqual(len(container.streams.audio), 1)
+                v = container.streams.video[0]
+                self.assertEqual((v.width, v.height), (360, 640))
+
+            dry = upload_video_bundle(
+                settings,
+                video_path=mp4,
+                title=meta["script"]["tiktok_title"],
+                mode="draft",
+                dry_run=True,
+            )
+            self.assertTrue(dry["dry_run"])
+            self.assertEqual(dry["endpoint"], INBOX_INIT_URL)
+            self.assertEqual(dry["payload"]["source_info"]["video_size"], mp4.stat().st_size)
+
+    def test_oauth_url_generation_contains_pkce_and_scopes(self) -> None:
+        settings = Settings(tiktok_client_key="my_client_key", tiktok_redirect_uri="http://localhost:8765/callback")
+        client = TikTokClient(settings)
+        auth = client.build_authorization_url()
+        self.assertIn("client_key=my_client_key", auth["url"])
+        self.assertIn("code_challenge_method=S256", auth["url"])
+        self.assertIn("video.upload", auth["url"])
+        self.assertIn("video.publish", auth["url"])
+        self.assertTrue(auth["code_verifier"])
+
+
+if __name__ == "__main__":
+    unittest.main()
