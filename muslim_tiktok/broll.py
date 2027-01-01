@@ -72,12 +72,62 @@ def _download_file(url: str, dest: Path, timeout: int = 30) -> bool:
     return False
 
 
+def _fetch_pixabay_clips(
+    theme: str,
+    count: int,
+    settings: Settings,
+    cache_dir: Path,
+    existing: list[Path],
+) -> list[Path]:
+    """Fetch & cache royalty-free cinematic nature/mosque MP4 clips via Pixabay Video API."""
+    if not settings.pixabay_api_key:
+        return existing
+
+    queries = THEME_BROLL_QUERIES.get(theme, THEME_BROLL_QUERIES["emerald"])
+    clips = list(existing)
+    seen_ids = {p.stem for p in existing}
+
+    for query in queries:
+        if len(clips) >= count:
+            break
+        # Pixabay works best with crisp 2-word queries
+        short_q = " ".join(query.split()[:2])
+        params = urllib.parse.urlencode(
+            {"key": settings.pixabay_api_key, "q": short_q, "per_page": 5, "safesearch": "true"}
+        )
+        url = f"https://pixabay.com/api/videos/?{params}"
+        req = urllib.request.Request(url, headers={"User-Agent": "SakinaDeenBot/3.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, ValueError):
+            continue
+
+        for hit in data.get("hits", []):
+            if len(clips) >= count:
+                break
+            vid_id = f"pixabay_{hit.get('id')}"
+            if vid_id in seen_ids:
+                continue
+            videos = hit.get("videos", {})
+            chosen = videos.get("medium") or videos.get("large") or videos.get("small")
+            if not chosen or not chosen.get("url"):
+                continue
+            dest = cache_dir / f"{vid_id}.mp4"
+            if _download_file(chosen["url"], dest):
+                clips.append(dest)
+                seen_ids.add(vid_id)
+                print(f"[B-Roll] Downloaded Pixabay clip: {vid_id} ({short_q})", flush=True)
+
+    return clips
+
+
 def fetch_pexels_broll_clips(
     theme: str,
     count: int,
     settings: Settings,
 ) -> list[Path]:
-    """Fetch & cache portrait 9:16 Pexels B-roll MP4 clips matching the episode theme."""
+    """Fetch & cache cinematic B-roll MP4 clips (local assets/broll -> Pixabay API -> Pexels API)."""
     # 1. Check user's own custom B-roll folder first (`assets/broll/*.mp4`)
     local_dir = Path("assets/broll")
     if local_dir.is_dir():
@@ -85,7 +135,7 @@ def fetch_pexels_broll_clips(
         if custom_clips:
             return custom_clips[: max(count, len(custom_clips))]
 
-    if not settings.pexels_api_key:
+    if not settings.pixabay_api_key and not settings.pexels_api_key:
         return []
 
     cache_dir = settings.state_dir / "broll_cache" / theme
@@ -94,9 +144,14 @@ def fetch_pexels_broll_clips(
     if len(existing) >= count:
         return existing[:count]
 
+    # 2. Try Pixabay Video API (instant free key at https://pixabay.com/api/docs/)
+    clips = _fetch_pixabay_clips(theme, count, settings, cache_dir, existing)
+    if len(clips) >= count or not settings.pexels_api_key:
+        return clips[:count]
+
+    # 3. Try Pexels Video API if configured
     queries = THEME_BROLL_QUERIES.get(theme, THEME_BROLL_QUERIES["emerald"])
-    clips = list(existing)
-    seen_ids = {p.stem for p in existing}
+    seen_ids = {p.stem for p in clips}
 
     for query in queries:
         if len(clips) >= count:

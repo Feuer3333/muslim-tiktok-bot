@@ -55,7 +55,8 @@ class Settings:
     # Automatically verify Arabic Quran verses live against Quran.com v4 API & block AI hallucinations
     strict_verified: bool = True
 
-    # Optional FREE Pexels API key (https://www.pexels.com/api/) for real 9:16 cinematic B-roll clips
+    # Optional FREE B-Roll Video API keys (Pixabay is instant & free: https://pixabay.com/api/docs/)
+    pixabay_api_key: str = ""
     pexels_api_key: str = ""
 
     # Optional paid AI providers for script variation & voiceover
@@ -97,6 +98,7 @@ class Settings:
             quran_reciter=os.getenv("QURAN_RECITER", "Yasser_Ad-Dussary_128kbps"),
             enable_ambient_rain=os.getenv("ENABLE_AMBIENT_RAIN", "true").lower() in ("1", "true", "yes"),
             strict_verified=os.getenv("STRICT_VERIFIED", "true").lower() in ("1", "true", "yes"),
+            pixabay_api_key=os.getenv("PIXABAY_API_KEY", ""),
             pexels_api_key=os.getenv("PEXELS_API_KEY", ""),
             openai_api_key=os.getenv("OPENAI_API_KEY", ""),
             openai_model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
