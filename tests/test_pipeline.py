@@ -24,15 +24,32 @@ from muslim_tiktok.tiktok_api import (
 
 
 class TestMuslimTikTokPipeline(unittest.TestCase):
-    def test_all_curated_topics_have_verified_refs_and_english_hooks(self) -> None:
+    def test_all_curated_topics_have_verified_refs_and_arabic_segments(self) -> None:
         self.assertGreaterEqual(len(CURATED_TOPICS), 8)
         for topic in CURATED_TOPICS:
             self.assertTrue(topic.hook.strip())
+            self.assertTrue(topic.verse_arabic.strip())
             self.assertTrue(topic.verse_text.strip())
+            self.assertTrue(topic.quran_ayahs)
+            self.assertTrue(topic.dhikr_arabic.strip())
+            self.assertTrue(topic.dhikr_translation.strip())
             self.assertIn("Surah", topic.verse_ref)
             self.assertIn(":", topic.quran_verse_key)
             self.assertGreaterEqual(len(topic.body_segments), 3)
             self.assertGreaterEqual(len(topic.hashtags), 4)
+
+    def test_script_beats_route_arabic_and_quran_separately_from_english(self) -> None:
+        with TemporaryDirectory() as tmp:
+            settings = Settings(state_dir=Path(tmp))
+            script = generate_script(settings, topic_id="anxiety_ease_94_5", use_ai=False)
+            langs = [b.lang for b in script.beats]
+            self.assertIn("en", langs)
+            self.assertIn("quran", langs)
+            self.assertIn("ar", langs)
+            # Ensure Arabic beats carry genuine Arabic script, never English-only
+            for beat in script.beats:
+                if beat.lang in ("quran", "ar"):
+                    self.assertTrue(any("\u0600" <= ch <= "\u06ff" for ch in beat.display_ar))
 
     def test_topic_rotation_cycles_without_duplicates(self) -> None:
         with TemporaryDirectory() as tmp:

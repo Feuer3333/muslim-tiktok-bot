@@ -1,9 +1,13 @@
-"""Script generation and verified Quran.com cross-checking engine.
+"""Script generation & structured beat builder (English + Qari Recitation + Native Arabic).
 
-Keeps track of previously generated topics so daily runs rotate cleanly without
-repeating content. Optionally uses OpenAI or Gemini APIs to create fresh viral
-hook/body variations while locking the Quranic verse text & reference to
-verified sources (never letting an LLM hallucinate scripture).
+Never lets an English TTS voice pronounce Arabic! Every video script is composed
+of typed `ScriptBeat` items:
+  - kind="hook"         (lang="en")    -> emotional English narrator
+  - kind="quran"        (lang="quran") -> real EveryAyah Qari recitation + Arabic/English card
+  - kind="body"         (lang="en")    -> heartfelt short English reflections
+  - kind="dhikr_intro"  (lang="en")    -> soft English lead-in
+  - kind="arabic_dhikr" (lang="ar")    -> NATIVE Arabic neural voice (ar-SA-HamedNeural)
+  - kind="cta"          (lang="en")    -> warm save/share closing
 """
 
 from __future__ import annotations
@@ -11,7 +15,7 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -21,38 +25,54 @@ from .content_library import CURATED_TOPICS, ContentTopic, get_topic_by_id
 
 
 @dataclass
+class ScriptBeat:
+    """Single audio-visual scene beat with exact language routing."""
+
+    kind: str  # "hook" | "quran" | "body" | "dhikr_intro" | "arabic_dhikr" | "cta"
+    lang: str  # "en" | "quran" | "ar"
+    display_en: str
+    spoken_text: str
+    display_ar: str = ""
+    label: str = ""
+    sublabel: str = ""
+    pause_after_sec: float = 0.35
+    quran_ayahs: list[tuple[int, int]] = field(default_factory=list)
+
+
+@dataclass
 class VideoScript:
-    """Rendered script artifact passed to voiceover, renderer, and uploader."""
+    """Complete emotional multi-voice script passed to voiceover, renderer, and uploader."""
 
     topic_id: str
+    episode: str
     category: str
     theme: str
     hook: str
+    verse_arabic: str
     verse_text: str
     verse_ref: str
+    quran_ayahs: list[tuple[int, int]]
     body_segments: list[str]
+    dhikr_intro_en: str
+    dhikr_arabic: str
+    dhikr_translation: str
     cta: str
     caption: str
     hashtags: list[str]
+    beats: list[ScriptBeat] = field(default_factory=list)
     source_verified: bool = True
     generated_with_ai: bool = False
     created_at: str = ""
 
     @property
     def full_narration(self) -> str:
-        parts = [
-            self.hook,
-            f"Allah reminds us in {self.verse_ref}: {self.verse_text}",
-            *self.body_segments,
-            self.cta,
-        ]
+        parts = [b.spoken_text or b.display_en for b in self.beats]
         return " ".join(p.strip() for p in parts if p.strip())
 
     @property
     def tiktok_title(self) -> str:
         tags = " ".join(self.hashtags)
         title = f"{self.caption} {tags}".strip()
-        # TikTok caption limit is 2200 chars; keep clean & punchy
         return title[:2200]
 
     def to_dict(self) -> dict[str, Any]:
@@ -60,24 +80,6 @@ class VideoScript:
         data["full_narration"] = self.full_narration
         data["tiktok_title"] = self.tiktok_title
         return data
-
-
-def fetch_verified_quran_verse(verse_key: str, translation_id: int = 20, timeout: int = 8) -> str | None:
-    """Optional live check against public Quran.com v4 API (Saheeh International = 20)."""
-    url = f"https://api.quran.com/api/v4/verses/by_key/{verse_key}?translations={translation_id}"
-    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "MuslimTikTokBot/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-        translations = payload.get("verse", {}).get("translations", [])
-        if translations:
-            raw_text = translations[0].get("text", "")
-            # Strip simple footnote tags like <sup foot_note=...>1</sup>
-            cleaned = _strip_html_tags(raw_text).strip()
-            return cleaned or None
-    except (urllib.error.URLError, TimeoutError, ValueError, KeyError):
-        return None
-    return None
 
 
 def _strip_html_tags(text: str) -> str:
@@ -91,6 +93,22 @@ def _strip_html_tags(text: str) -> str:
         elif not in_tag:
             out.append(ch)
     return " ".join("".join(out).split())
+
+
+def fetch_verified_quran_verse(verse_key: str, translation_id: int = 20, timeout: int = 8) -> str | None:
+    """Optional live check against public Quran.com v4 API (Saheeh International = 20)."""
+    url = f"https://api.quran.com/api/v4/verses/by_key/{verse_key}?translations={translation_id}"
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "MuslimTikTokBot/2.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        translations = payload.get("verse", {}).get("translations", [])
+        if translations:
+            cleaned = _strip_html_tags(translations[0].get("text", "")).strip()
+            return cleaned or None
+    except (urllib.error.URLError, TimeoutError, ValueError, KeyError):
+        return None
+    return None
 
 
 def pick_next_topic(state_dir: Path, topic_id: str | None = None) -> ContentTopic:
@@ -109,8 +127,6 @@ def pick_next_topic(state_dir: Path, topic_id: str | None = None) -> ContentTopi
     for topic in CURATED_TOPICS:
         if topic.id not in used:
             return topic
-
-    # All topics used once: start a new cycle from index 0
     return CURATED_TOPICS[0]
 
 
@@ -131,22 +147,23 @@ def mark_topic_used(state_dir: Path, topic_id: str) -> None:
 
 
 def _enhance_with_openai(topic: ContentTopic, settings: Settings) -> dict[str, Any] | None:
-    """Use OpenAI API to craft a fresh viral English hook & practical takeaways without altering scripture."""
     if not settings.openai_api_key:
         return None
 
     system_prompt = (
-        "You write short, respectful, high-retention English TikTok scripts that help Muslims in daily life. "
-        "NEVER alter or invent Quranic verses or Hadith. Only refine the hook, 4 concise practical body lines "
-        "(max 16 words each), the CTA, and a short TikTok caption. Return strict JSON with keys: "
-        "hook (string), body_segments (array of 4 strings), cta (string), caption (string)."
+        "You write deeply emotional, heartfelt, late-night English TikTok scripts for Muslims. "
+        "NEVER include Romanized Arabic words inside the English lines (Arabic is voiced separately). "
+        "NEVER alter Quranic verses. Return strict JSON with keys: "
+        "hook (1 intimate second-person line, max 16 words), "
+        "body_segments (array of 3 poetic heartfelt English lines, max 16 words each), "
+        "cta (1 warm save/share line), caption (short English TikTok caption)."
     )
     user_prompt = (
-        f"Category: {topic.category}\n"
+        f"Category: {topic.category} ({topic.episode})\n"
         f"Fixed Verified Verse ({topic.verse_ref}): \"{topic.verse_text}\"\n"
-        f"Reference draft hook: {topic.hook}\n"
-        f"Reference draft body: {list(topic.body_segments)}\n"
-        "Create a fresh, empathetic, scroll-stopping variation in clear everyday English."
+        f"Reference emotional hook: {topic.hook}\n"
+        f"Reference body: {list(topic.body_segments)}\n"
+        "Write an even more moving, authentic, conversational variation in pure English."
     )
     body = json.dumps(
         {
@@ -156,7 +173,7 @@ def _enhance_with_openai(topic: ContentTopic, settings: Settings) -> dict[str, A
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "temperature": 0.7,
+            "temperature": 0.75,
         }
     ).encode("utf-8")
 
@@ -172,8 +189,7 @@ def _enhance_with_openai(topic: ContentTopic, settings: Settings) -> dict[str, A
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        content = data["choices"][0]["message"]["content"]
-        parsed = json.loads(content)
+        parsed = json.loads(data["choices"][0]["message"]["content"])
         if (
             isinstance(parsed.get("hook"), str)
             and isinstance(parsed.get("body_segments"), list)
@@ -188,17 +204,15 @@ def _enhance_with_openai(topic: ContentTopic, settings: Settings) -> dict[str, A
 
 
 def _enhance_with_gemini(topic: ContentTopic, settings: Settings) -> dict[str, Any] | None:
-    """Use Gemini API to craft a fresh viral English variation while keeping the verified verse immutable."""
     if not settings.gemini_api_key:
         return None
 
     prompt = (
-        "You write short, respectful, high-retention English TikTok scripts that help Muslims in daily life. "
-        "NEVER alter or invent Quranic verses or Hadith. "
-        f"Category: {topic.category}. "
+        "Write a deeply emotional, heartfelt, late-night English TikTok script for Muslims. "
+        "NEVER include Romanized Arabic words inside the English lines (Arabic is voiced separately). "
         f"Fixed Verified Verse ({topic.verse_ref}): \"{topic.verse_text}\". "
-        f"Draft hook: {topic.hook}. Draft points: {list(topic.body_segments)}. "
-        "Return ONLY valid JSON with keys: hook (string), body_segments (array of 4 short strings, max 16 words each), "
+        f"Reference hook: {topic.hook}. Reference lines: {list(topic.body_segments)}. "
+        "Return ONLY valid JSON with keys: hook (string), body_segments (array of 3 short poetic strings), "
         "cta (string), caption (string)."
     )
     url = (
@@ -208,15 +222,14 @@ def _enhance_with_gemini(topic: ContentTopic, settings: Settings) -> dict[str, A
     payload = json.dumps(
         {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.7},
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.75},
         }
     ).encode("utf-8")
     req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
-        parsed = json.loads(raw_text)
+        parsed = json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
         if (
             isinstance(parsed.get("hook"), str)
             and isinstance(parsed.get("body_segments"), list)
@@ -230,13 +243,102 @@ def _enhance_with_gemini(topic: ContentTopic, settings: Settings) -> dict[str, A
     return None
 
 
+def build_beats(
+    episode: str,
+    category: str,
+    hook: str,
+    verse_arabic: str,
+    verse_text: str,
+    verse_ref: str,
+    quran_ayahs: list[tuple[int, int]],
+    body_segments: list[str],
+    dhikr_intro_en: str,
+    dhikr_arabic: str,
+    dhikr_translation: str,
+    cta: str,
+) -> list[ScriptBeat]:
+    """Assemble the exact emotional beat sequence with strict English / Qari / Arabic voice routing."""
+    beats: list[ScriptBeat] = [
+        ScriptBeat(
+            kind="hook",
+            lang="en",
+            display_en=hook,
+            spoken_text=hook,
+            label=f"{category.upper()}  •  {episode}",
+            sublabel="PAUSE FOR A MOMENT",
+            pause_after_sec=0.55,  # Dramatic breath before Qari recitation drops
+        ),
+        ScriptBeat(
+            kind="quran",
+            lang="quran",
+            display_en=f"“{verse_text}”",
+            display_ar=verse_arabic,
+            spoken_text=verse_arabic,  # Fallback if offline; live uses real Qari MP3!
+            label=verse_ref,
+            sublabel="LISTEN WITH YOUR HEART",
+            pause_after_sec=0.60,  # Let the Quranic recitation resonate
+            quran_ayahs=list(quran_ayahs),
+        ),
+    ]
+
+    for seg in body_segments:
+        beats.append(
+            ScriptBeat(
+                kind="body",
+                lang="en",
+                display_en=seg,
+                spoken_text=seg,
+                label=f"{category.upper()}  •  {episode}",
+                pause_after_sec=0.35,
+            )
+        )
+
+    if dhikr_intro_en.strip():
+        beats.append(
+            ScriptBeat(
+                kind="dhikr_intro",
+                lang="en",
+                display_en=dhikr_intro_en,
+                spoken_text=dhikr_intro_en,
+                label="WHISPER THIS TONIGHT",
+                pause_after_sec=0.35,
+            )
+        )
+
+    if dhikr_arabic.strip():
+        beats.append(
+            ScriptBeat(
+                kind="arabic_dhikr",
+                lang="ar",
+                display_en=f"“{dhikr_translation}”",
+                display_ar=dhikr_arabic,
+                spoken_text=dhikr_arabic,  # Spoken by native Arabic neural voice (ar-SA-HamedNeural)
+                label="REMEMBER ALLAH",
+                sublabel="NATIVE ARABIC DHIKR",
+                pause_after_sec=0.55,
+            )
+        )
+
+    beats.append(
+        ScriptBeat(
+            kind="cta",
+            lang="en",
+            display_en=cta,
+            spoken_text=cta,
+            label="SAVE & SHARE THE KHAYR",
+            pause_after_sec=0.50,
+        )
+    )
+    return beats
+
+
 def generate_script(
     settings: Settings,
     topic_id: str | None = None,
     use_ai: bool = True,
     verify_live_quran: bool = False,
 ) -> VideoScript:
-    """Build a verified English TikTok script ready for rendering."""
+    """Build a verified, emotional English + Arabic TikTok script."""
     topic = pick_next_topic(settings.state_dir, topic_id=topic_id)
     verse_text = topic.verse_text
 
@@ -255,22 +357,44 @@ def generate_script(
         ai_variation = _enhance_with_openai(topic, settings) or _enhance_with_gemini(topic, settings)
         if ai_variation:
             hook = ai_variation["hook"].strip()
-            body_segments = [str(s).strip() for s in ai_variation["body_segments"] if str(s).strip()][:5]
+            body_segments = [str(s).strip() for s in ai_variation["body_segments"] if str(s).strip()][:4]
             cta = ai_variation["cta"].strip()
             caption = ai_variation["caption"].strip()
             ai_used = True
 
+    beats = build_beats(
+        episode=topic.episode,
+        category=topic.category,
+        hook=hook,
+        verse_arabic=topic.verse_arabic,
+        verse_text=verse_text,
+        verse_ref=topic.verse_ref,
+        quran_ayahs=list(topic.quran_ayahs),
+        body_segments=body_segments,
+        dhikr_intro_en=topic.dhikr_intro_en,
+        dhikr_arabic=topic.dhikr_arabic,
+        dhikr_translation=topic.dhikr_translation,
+        cta=cta,
+    )
+
     return VideoScript(
         topic_id=topic.id,
+        episode=topic.episode,
         category=topic.category,
         theme=topic.theme,
         hook=hook,
+        verse_arabic=topic.verse_arabic,
         verse_text=verse_text,
         verse_ref=topic.verse_ref,
+        quran_ayahs=list(topic.quran_ayahs),
         body_segments=body_segments,
+        dhikr_intro_en=topic.dhikr_intro_en,
+        dhikr_arabic=topic.dhikr_arabic,
+        dhikr_translation=topic.dhikr_translation,
         cta=cta,
         caption=caption,
         hashtags=list(topic.hashtags),
+        beats=beats,
         source_verified=True,
         generated_with_ai=ai_used,
         created_at=datetime.now(timezone.utc).isoformat(),

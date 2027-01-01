@@ -40,9 +40,18 @@ class Settings:
     # Always disclose AI-generated content per TikTok policy
     tiktok_is_aigc: bool = True
 
-    # Free English Neural Voiceover (Microsoft Edge TTS - no API key needed!)
-    edge_tts_voice: str = "en-US-AndrewNeural"
-    edge_tts_rate: str = "-5%"
+    # Emotional English narrator (Edge Neural TTS - free, warm & reflective pacing)
+    edge_tts_voice: str = "en-GB-RyanNeural"
+    edge_tts_rate: str = "-10%"
+    edge_tts_pitch: str = "-2Hz"
+
+    # Native Arabic narrator for Dhikr/Duas (NEVER reads Arabic with English accent!)
+    arabic_tts_voice: str = "ar-SA-HamedNeural"
+    arabic_tts_rate: str = "-12%"
+
+    # Authentic Quran Qari recitation from EveryAyah.com (e.g. Yasser_Ad-Dussary_128kbps, Alafasy_128kbps)
+    quran_reciter: str = "Yasser_Ad-Dussary_128kbps"
+    enable_ambient_rain: bool = True
 
     # Optional paid AI providers for script variation & voiceover
     openai_api_key: str = ""
@@ -75,8 +84,13 @@ class Settings:
             tiktok_post_mode=os.getenv("TIKTOK_POST_MODE", "draft").lower(),
             tiktok_privacy_level=os.getenv("TIKTOK_PRIVACY_LEVEL", "SELF_ONLY"),
             tiktok_is_aigc=os.getenv("TIKTOK_IS_AIGC", "true").lower() in ("1", "true", "yes"),
-            edge_tts_voice=os.getenv("EDGE_TTS_VOICE", "en-US-AndrewNeural"),
-            edge_tts_rate=os.getenv("EDGE_TTS_RATE", "-5%"),
+            edge_tts_voice=os.getenv("EDGE_TTS_VOICE", "en-GB-RyanNeural"),
+            edge_tts_rate=os.getenv("EDGE_TTS_RATE", "-10%"),
+            edge_tts_pitch=os.getenv("EDGE_TTS_PITCH", "-2Hz"),
+            arabic_tts_voice=os.getenv("ARABIC_TTS_VOICE", "ar-SA-HamedNeural"),
+            arabic_tts_rate=os.getenv("ARABIC_TTS_RATE", "-12%"),
+            quran_reciter=os.getenv("QURAN_RECITER", "Yasser_Ad-Dussary_128kbps"),
+            enable_ambient_rain=os.getenv("ENABLE_AMBIENT_RAIN", "true").lower() in ("1", "true", "yes"),
             openai_api_key=os.getenv("OPENAI_API_KEY", ""),
             openai_model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
             openai_tts_voice=os.getenv("OPENAI_TTS_VOICE", "onyx"),

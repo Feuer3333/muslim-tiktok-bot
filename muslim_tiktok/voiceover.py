@@ -1,11 +1,15 @@
-"""Audio & Voiceover generator for Muslim TikTok videos.
+"""Multi-voice emotional audio engine (Emotional English + Real Qari + Native Arabic).
 
-Supports (in priority order):
-  1. Custom user audio file (--audio-file)
-  2. ElevenLabs TTS API (if ELEVENLABS_API_KEY is configured)
-  3. OpenAI TTS API (if OPENAI_API_KEY is configured)
-  4. Microsoft Edge Neural TTS via `edge-tts` (FREE English voiceover, no API key needed!)
-  5. Built-in gentle natural rain/breeze ambient WAV fallback (offline, no musical instruments)
+Routes each ScriptBeat to the right authentic voice:
+  - lang == "en"    -> Emotional English narrator (ElevenLabs / OpenAI / Edge Neural TTS)
+  - lang == "quran" -> REAL Qari recitation MP3 from EveryAyah.com (e.g. Sheikh Yasser Ad-Dussary
+                       or Mishary Alafasy), with native Arabic TTS fallback if offline
+  - lang == "ar"    -> NATIVE Arabic neural voice (ar-SA-HamedNeural) reading voweled Arabic script
+                       (ZERO English-accented Arabic!)
+
+Stitches all clips into a normalized 48 kHz master WAV with exact per-beat
+timestamps so every video scene syncs to the exact millisecond of speech,
+optionally layered over a subtle, instrument-free night-rain atmosphere.
 """
 
 from __future__ import annotations
@@ -14,75 +18,220 @@ import asyncio
 import json
 import math
 import random
-import struct
 import urllib.error
 import urllib.request
 import wave
-from dataclasses import dataclass
+from array import array
+from dataclasses import dataclass, field
 from pathlib import Path
 
+import av
+
 from .config import Settings
+from .script_generator import ScriptBeat, VideoScript
+
+MASTER_SAMPLE_RATE = 48000
+
+
+@dataclass
+class BeatTiming:
+    """Exact millisecond-accurate window for a ScriptBeat in the master audio."""
+
+    beat: ScriptBeat
+    start_sec: float
+    speech_end_sec: float
+    end_sec: float
+    provider: str
 
 
 @dataclass
 class AudioAsset:
     path: Path
     duration_sec: float
-    provider: str  # "elevenlabs" | "openai_tts" | "edge_tts" | "custom" | "ambient_fallback"
+    provider: str
+    beat_timings: list[BeatTiming] = field(default_factory=list)
+
+
+def _decode_to_pcm48k_mono(audio_path: Path) -> array:
+    """Decode any audio file (MP3, WAV, M4A) via PyAV to 48kHz signed 16-bit mono PCM."""
+    resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=MASTER_SAMPLE_RATE)
+    pcm = array("h")
+    with av.open(str(audio_path)) as container:
+        for frame in container.decode(audio=0):
+            for out_frame in resampler.resample(frame):
+                raw = bytes(out_frame.planes[0])
+                chunk = array("h")
+                chunk.frombytes(raw[: out_frame.samples * 2])
+                pcm.extend(chunk)
+        # Flush resampler
+        for out_frame in resampler.resample(None):
+            raw = bytes(out_frame.planes[0])
+            chunk = array("h")
+            chunk.frombytes(raw[: out_frame.samples * 2])
+            pcm.extend(chunk)
+    return pcm
+
+
+def _trim_silence(pcm: array, threshold: int = 180, pad_samples: int = 2400) -> array:
+    """Trim excessive leading/trailing silence while keeping soft natural breath."""
+    n = len(pcm)
+    if n == 0:
+        return pcm
+    start = 0
+    while start < n and abs(pcm[start]) < threshold:
+        start += 1
+    end = n - 1
+    while end > start and abs(pcm[end]) < threshold:
+        end -= 1
+    if start >= end:
+        return pcm
+    start = max(0, start - pad_samples)
+    end = min(n, end + pad_samples)
+    return pcm[start:end]
+
+
+def _normalize_pcm(pcm: array, target_rms: float = 4200.0, peak_limit: int = 27000) -> array:
+    """Normalize loudness smoothly so English, Qari, and Arabic voices sit at balanced levels."""
+    n = len(pcm)
+    if n == 0:
+        return pcm
+    sum_sq = 0.0
+    max_abs = 1
+    step = max(1, n // 20000)  # Fast subsample RMS estimation
+    count = 0
+    for i in range(0, n, step):
+        v = pcm[i]
+        sum_sq += v * v
+        av_v = abs(v)
+        if av_v > max_abs:
+            max_abs = av_v
+        count += 1
+    rms = math.sqrt(sum_sq / max(count, 1))
+    if rms < 30.0:
+        return pcm
+
+    gain = target_rms / rms
+    if max_abs * gain > peak_limit:
+        gain = peak_limit / float(max_abs)
+    gain = min(gain, 4.0)
+
+    out = array("h", (max(-32767, min(32767, int(s * gain))) for s in pcm))
+
+    # 15ms micro-fade at edges to prevent clicks between stitched voices
+    fade = min(int(MASTER_SAMPLE_RATE * 0.015), len(out) // 4)
+    for i in range(fade):
+        factor = i / float(max(fade, 1))
+        out[i] = int(out[i] * factor)
+        out[len(out) - 1 - i] = int(out[len(out) - 1 - i] * factor)
+    return out
 
 
 def _probe_audio_duration(audio_path: Path) -> float:
-    """Measure audio duration using PyAV (supports wav, mp3, m4a, etc.)."""
-    import av
-
     with av.open(str(audio_path)) as container:
         if container.duration is not None:
             return float(container.duration) / float(av.time_base)
         stream = container.streams.audio[0]
         if stream.duration and stream.time_base:
             return float(stream.duration * stream.time_base)
-        total_samples = 0
-        sample_rate = stream.rate or 44100
+        total = 0
+        rate = stream.rate or MASTER_SAMPLE_RATE
         for frame in container.decode(audio=0):
-            total_samples += frame.samples
-        return total_samples / float(sample_rate)
+            total += frame.samples
+        return total / float(rate)
 
 
-def _generate_edge_tts(text: str, out_path: Path, settings: Settings) -> AudioAsset | None:
-    """Generate a natural English neural voiceover for free using Microsoft Edge TTS."""
+def _download_everyayah_mp3(
+    surah: int,
+    ayah: int,
+    reciter: str,
+    cache_dir: Path,
+    timeout: int = 12,
+) -> Path | None:
+    """Download & cache an authentic single-ayah Qari MP3 from EveryAyah.com."""
+    reciter_dir = cache_dir / reciter
+    reciter_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{surah:03d}{ayah:03d}.mp3"
+    local_file = reciter_dir / filename
+    if local_file.is_file() and local_file.stat().st_size > 2048:
+        return local_file
+
+    url = f"https://everyayah.com/data/{reciter}/{filename}"
+    req = urllib.request.Request(url, headers={"User-Agent": "MuslimTikTokBot/2.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = resp.read()
+        if len(data) > 2048:
+            local_file.write_bytes(data)
+            return local_file
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None
+    return None
+
+
+def _synthesize_quran_qari_pcm(
+    ayahs: list[tuple[int, int]],
+    settings: Settings,
+) -> tuple[array | None, str]:
+    """Fetch & stitch authentic Qari recitation audio for one or more Quran ayahs."""
+    cache_dir = settings.state_dir / "quran_cache"
+    reciters_to_try = [settings.quran_reciter]
+    if "Alafasy_128kbps" not in reciters_to_try:
+        reciters_to_try.append("Alafasy_128kbps")
+
+    for reciter in reciters_to_try:
+        combined = array("h")
+        ok = True
+        for idx, (surah, ayah) in enumerate(ayahs):
+            mp3 = _download_everyayah_mp3(surah, ayah, reciter, cache_dir)
+            if mp3 is None:
+                ok = False
+                break
+            pcm = _trim_silence(_decode_to_pcm48k_mono(mp3), pad_samples=3600)
+            combined.extend(pcm)
+            if idx + 1 < len(ayahs):
+                # Soft 0.25s breath between consecutive ayahs
+                combined.extend(array("h", [0]) * int(MASTER_SAMPLE_RATE * 0.25))
+        if ok and len(combined) > MASTER_SAMPLE_RATE:
+            return _normalize_pcm(combined, target_rms=4600.0), f"qari:{reciter}"
+    return None, ""
+
+
+def _synthesize_edge_tts_file(
+    text: str,
+    out_mp3: Path,
+    voice: str,
+    rate: str = "-10%",
+    pitch: str = "+0Hz",
+) -> bool:
+    """Synthesize speech using Microsoft Edge Neural TTS (free, high-quality)."""
     try:
         import edge_tts
     except ImportError:
-        return None
-
-    mp3_path = out_path.with_suffix(".mp3")
+        return False
 
     async def _run() -> None:
-        communicate = edge_tts.Communicate(
-            text=text,
-            voice=settings.edge_tts_voice,
-            rate=settings.edge_tts_rate,
-        )
-        await communicate.save(str(mp3_path))
+        kwargs: dict[str, str] = {"text": text, "voice": voice, "rate": rate}
+        if pitch and pitch != "+0Hz":
+            kwargs["pitch"] = pitch
+        communicate = edge_tts.Communicate(**kwargs)
+        await communicate.save(str(out_mp3))
 
     try:
         asyncio.run(_run())
-        if not mp3_path.is_file() or mp3_path.stat().st_size < 1024:
-            return None
-        duration = _probe_audio_duration(mp3_path)
-        return AudioAsset(path=mp3_path, duration_sec=max(duration, 10.0), provider="edge_tts")
+        return out_mp3.is_file() and out_mp3.stat().st_size > 1024
     except Exception:
-        return None
+        return False
 
 
-def _generate_openai_tts(text: str, out_path: Path, settings: Settings) -> AudioAsset | None:
+def _synthesize_openai_tts_file(text: str, out_wav: Path, settings: Settings) -> bool:
     if not settings.openai_api_key:
-        return None
+        return False
     payload = json.dumps(
         {
             "model": "gpt-4o-mini-tts",
             "voice": settings.openai_tts_voice,
             "input": text,
+            "instructions": "Speak warmly, softly, slowly, and with deep heartfelt emotion like a late-night reflection.",
             "response_format": "wav",
         }
     ).encode("utf-8")
@@ -97,23 +246,21 @@ def _generate_openai_tts(text: str, out_path: Path, settings: Settings) -> Audio
     )
     try:
         with urllib.request.urlopen(req, timeout=45) as resp:
-            out_path.write_bytes(resp.read())
-        duration = _probe_audio_duration(out_path)
-        return AudioAsset(path=out_path, duration_sec=max(duration, 10.0), provider="openai_tts")
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        return None
+            out_wav.write_bytes(resp.read())
+        return out_wav.is_file() and out_wav.stat().st_size > 1024
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
 
 
-def _generate_elevenlabs_tts(text: str, out_path: Path, settings: Settings) -> AudioAsset | None:
+def _synthesize_elevenlabs_tts_file(text: str, out_mp3: Path, settings: Settings) -> bool:
     if not settings.elevenlabs_api_key:
-        return None
-    mp3_path = out_path.with_suffix(".mp3")
+        return False
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{settings.elevenlabs_voice_id}"
     payload = json.dumps(
         {
             "text": text,
             "model_id": "eleven_multilingual_v2",
-            "voice_settings": {"stability": 0.65, "similarity_boost": 0.75},
+            "voice_settings": {"stability": 0.48, "similarity_boost": 0.78, "style": 0.35},
         }
     ).encode("utf-8")
     req = urllib.request.Request(
@@ -128,57 +275,142 @@ def _generate_elevenlabs_tts(text: str, out_path: Path, settings: Settings) -> A
     )
     try:
         with urllib.request.urlopen(req, timeout=45) as resp:
-            mp3_path.write_bytes(resp.read())
-        duration = _probe_audio_duration(mp3_path)
-        return AudioAsset(path=mp3_path, duration_sec=max(duration, 10.0), provider="elevenlabs")
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        return None
+            out_mp3.write_bytes(resp.read())
+        return out_mp3.is_file() and out_mp3.stat().st_size > 1024
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
 
 
-def generate_calm_rain_ambient_wav(out_path: Path, duration_sec: float = 24.0, sample_rate: int = 24000) -> AudioAsset:
-    """Synthesize a soft, instrument-free natural night-rain / breeze ambient WAV."""
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    n_samples = int(duration_sec * sample_rate)
-    rng = random.Random(42)
+def _synthesize_beat_pcm(
+    beat: ScriptBeat,
+    idx: int,
+    work_dir: Path,
+    settings: Settings,
+) -> tuple[array, str]:
+    """Produce normalized 48kHz mono PCM for a single ScriptBeat using the right language voice."""
+    # 1. Authentic Quran Recitation (real Qari first, native Arabic TTS fallback)
+    if beat.lang == "quran":
+        if beat.quran_ayahs:
+            qari_pcm, provider = _synthesize_quran_qari_pcm(beat.quran_ayahs, settings)
+            if qari_pcm is not None:
+                return qari_pcm, provider
+        # Offline/network fallback -> NATIVE Arabic voice (never English!)
+        ar_mp3 = work_dir / f"beat_{idx:02d}_ar_quran.mp3"
+        if _synthesize_edge_tts_file(
+            beat.display_ar or beat.spoken_text,
+            ar_mp3,
+            voice=settings.arabic_tts_voice,
+            rate=settings.arabic_tts_rate,
+        ):
+            pcm = _normalize_pcm(_trim_silence(_decode_to_pcm48k_mono(ar_mp3)))
+            return pcm, f"edge_tts:{settings.arabic_tts_voice}"
 
+    # 2. Native Arabic Dhikr / Dua (ALWAYS native Arabic voice, never English accent!)
+    elif beat.lang == "ar":
+        ar_mp3 = work_dir / f"beat_{idx:02d}_ar.mp3"
+        if _synthesize_edge_tts_file(
+            beat.spoken_text,
+            ar_mp3,
+            voice=settings.arabic_tts_voice,
+            rate=settings.arabic_tts_rate,
+        ):
+            pcm = _normalize_pcm(_trim_silence(_decode_to_pcm48k_mono(ar_mp3)), target_rms=4400.0)
+            return pcm, f"edge_tts:{settings.arabic_tts_voice}"
+
+    # 3. Emotional English Narration
+    else:
+        el_mp3 = work_dir / f"beat_{idx:02d}_el.mp3"
+        if _synthesize_elevenlabs_tts_file(beat.spoken_text, el_mp3, settings):
+            pcm = _normalize_pcm(_trim_silence(_decode_to_pcm48k_mono(el_mp3)))
+            return pcm, "elevenlabs"
+
+        oa_wav = work_dir / f"beat_{idx:02d}_oa.wav"
+        if _synthesize_openai_tts_file(beat.spoken_text, oa_wav, settings):
+            pcm = _normalize_pcm(_trim_silence(_decode_to_pcm48k_mono(oa_wav)))
+            return pcm, "openai_tts"
+
+        en_mp3 = work_dir / f"beat_{idx:02d}_en.mp3"
+        if _synthesize_edge_tts_file(
+            beat.spoken_text,
+            en_mp3,
+            voice=settings.edge_tts_voice,
+            rate=settings.edge_tts_rate,
+            pitch=settings.edge_tts_pitch,
+        ):
+            pcm = _normalize_pcm(_trim_silence(_decode_to_pcm48k_mono(en_mp3)))
+            return pcm, f"edge_tts:{settings.edge_tts_voice}"
+
+    # Offline fallback: silent placeholder timed naturally to reading speed (rain bed fills softly)
+    words = max(len((beat.display_en or beat.display_ar).split()), 5)
+    est_sec = max(2.8, min(7.5, words * 0.34))
+    return array("h", [0]) * int(est_sec * MASTER_SAMPLE_RATE), "ambient_fallback"
+
+
+def _mix_soft_night_rain(master_pcm: array, quran_windows: list[tuple[int, int]]) -> array:
+    """Layer a delicate, instrument-free night-rain atmosphere under the master voice track.
+
+    Automatically ducks quieter during Quran recitation so the Qari stays pure and front-and-center.
+    """
+    n = len(master_pcm)
+    if n == 0:
+        return master_pcm
+
+    rng = random.Random(945)
     state1 = 0.0
     state2 = 0.0
-    alpha = 0.08
-    fade_samples = int(min(1.5, duration_sec * 0.15) * sample_rate)
+    alpha = 0.06
+    fade = min(int(MASTER_SAMPLE_RATE * 1.2), n // 5)
 
-    frames = bytearray(n_samples * 2)
-    for i in range(n_samples):
+    out = array("h", [0]) * n
+    for i in range(n):
         white = rng.uniform(-1.0, 1.0)
-        state1 = state1 + alpha * (white - state1)
-        state2 = state2 + (alpha * 0.5) * (state1 - state2)
-        swell = 0.85 + 0.15 * math.sin(2.0 * math.pi * i / (sample_rate * 7.0))
-        sample = state2 * 0.28 * swell
+        state1 += alpha * (white - state1)
+        state2 += (alpha * 0.45) * (state1 - state2)
+        swell = 0.88 + 0.12 * math.sin(2.0 * math.pi * i / (MASTER_SAMPLE_RATE * 8.0))
 
-        if i < fade_samples:
-            sample *= i / float(max(fade_samples, 1))
-        elif i > n_samples - fade_samples:
-            sample *= (n_samples - i) / float(max(fade_samples, 1))
+        # Check if inside Quran recitation window -> duck rain very softly
+        rain_gain = 1450.0
+        for q_start, q_end in quran_windows:
+            if q_start <= i <= q_end:
+                rain_gain = 520.0
+                break
 
-        clamped = max(-0.95, min(0.95, sample))
-        struct.pack_into("<h", frames, i * 2, int(clamped * 32767))
+        env = 1.0
+        if i < fade:
+            env = i / float(max(fade, 1))
+        elif i > n - fade:
+            env = (n - i) / float(max(fade, 1))
 
+        rain_sample = int(state2 * rain_gain * swell * env)
+        mixed = master_pcm[i] + rain_sample
+        out[i] = max(-32767, min(32767, mixed))
+    return out
+
+
+def _write_wav_48k_mono(pcm: array, out_path: Path) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(out_path), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(bytes(frames))
+        wf.setframerate(MASTER_SAMPLE_RATE)
+        wf.writeframes(pcm.tobytes())
 
+
+def generate_calm_rain_ambient_wav(out_path: Path, duration_sec: float = 24.0) -> AudioAsset:
+    """Standalone soft night-rain ambient WAV fallback."""
+    silent = array("h", [0]) * int(duration_sec * MASTER_SAMPLE_RATE)
+    rain = _mix_soft_night_rain(silent, quran_windows=[])
+    _write_wav_48k_mono(rain, out_path)
     return AudioAsset(path=out_path, duration_sec=duration_sec, provider="ambient_fallback")
 
 
-def build_audio_track(
-    narration_text: str,
+def build_audio_track_for_script(
+    script: VideoScript,
     out_path: Path,
     settings: Settings,
     custom_audio: Path | None = None,
-    target_duration_sec: float = 24.0,
 ) -> AudioAsset:
-    """Resolve the best available English voiceover track for the video."""
+    """Build synchronized multi-voice master audio track with exact beat timestamps."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     if custom_audio and custom_audio.is_file():
@@ -186,18 +418,67 @@ def build_audio_track(
             path=custom_audio,
             duration_sec=_probe_audio_duration(custom_audio),
             provider="custom",
+            beat_timings=[],
         )
 
-    asset = _generate_elevenlabs_tts(narration_text, out_path, settings)
-    if asset:
-        return asset
+    clips_dir = out_path.parent / "voice_clips"
+    clips_dir.mkdir(parents=True, exist_ok=True)
 
-    asset = _generate_openai_tts(narration_text, out_path, settings)
-    if asset:
-        return asset
+    master = array("h")
+    # 0.25s calm intro breath before hook starts
+    lead_in_samples = int(MASTER_SAMPLE_RATE * 0.25)
+    master.extend(array("h", [0]) * lead_in_samples)
 
-    asset = _generate_edge_tts(narration_text, out_path, settings)
-    if asset:
-        return asset
+    timings: list[BeatTiming] = []
+    quran_windows: list[tuple[int, int]] = []
+    providers_used: list[str] = []
 
-    return generate_calm_rain_ambient_wav(out_path, duration_sec=target_duration_sec)
+    print(f"[Audio] Building {len(script.beats)} synchronized emotional beats...", flush=True)
+    for idx, beat in enumerate(script.beats):
+        start_sample = len(master)
+        start_sec = start_sample / float(MASTER_SAMPLE_RATE)
+
+        pcm, provider = _synthesize_beat_pcm(beat, idx, clips_dir, settings)
+        if provider not in providers_used:
+            providers_used.append(provider)
+
+        master.extend(pcm)
+        speech_end_sample = len(master)
+        speech_end_sec = speech_end_sample / float(MASTER_SAMPLE_RATE)
+
+        pause_samples = int(max(0.2, beat.pause_after_sec) * MASTER_SAMPLE_RATE)
+        master.extend(array("h", [0]) * pause_samples)
+        end_sample = len(master)
+        end_sec = end_sample / float(MASTER_SAMPLE_RATE)
+
+        if beat.lang == "quran":
+            quran_windows.append((start_sample, end_sample))
+
+        timings.append(
+            BeatTiming(
+                beat=beat,
+                start_sec=start_sec,
+                speech_end_sec=speech_end_sec,
+                end_sec=end_sec,
+                provider=provider,
+            )
+        )
+
+    # Ensure Beat 0 visually begins at t=0.0s so frame 0 isn't blank
+    if timings:
+        timings[0].start_sec = 0.0
+
+    if settings.enable_ambient_rain:
+        master = _mix_soft_night_rain(master, quran_windows=quran_windows)
+
+    _write_wav_48k_mono(master, out_path)
+    total_duration = len(master) / float(MASTER_SAMPLE_RATE)
+    provider_summary = " + ".join(providers_used) if providers_used else "ambient_fallback"
+    print(f"[Audio] Ready ({total_duration:.1f}s) | Voices: {provider_summary}", flush=True)
+
+    return AudioAsset(
+        path=out_path,
+        duration_sec=total_duration,
+        provider=provider_summary,
+        beat_timings=timings,
+    )

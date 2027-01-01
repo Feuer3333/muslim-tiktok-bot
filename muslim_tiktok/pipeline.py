@@ -13,8 +13,8 @@ from .content_library import CURATED_TOPICS
 from .oauth_server import run_oauth_login_flow
 from .script_generator import generate_script, mark_topic_used
 from .tiktok_api import TikTokClient
-from .video_renderer import build_timeline, render_tiktok_video
-from .voiceover import build_audio_track
+from .video_renderer import render_tiktok_video
+from .voiceover import build_audio_track_for_script
 
 
 def generate_video_bundle(
@@ -24,7 +24,7 @@ def generate_video_bundle(
     verify_quran: bool = False,
     custom_audio: Path | None = None,
 ) -> dict[str, Any]:
-    """Generate a complete TikTok video package (script.json + audio + 9:16 MP4)."""
+    """Generate a complete TikTok video package (script.json + multi-voice audio + 9:16 MP4)."""
     script = generate_script(
         settings=settings,
         topic_id=topic_id,
@@ -37,14 +37,12 @@ def generate_video_bundle(
     out_dir = settings.output_dir / slug
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    _, natural_duration = build_timeline(script)
-    audio_path = out_dir / "audio.wav"
-    audio_asset = build_audio_track(
-        narration_text=script.full_narration,
+    audio_path = out_dir / "master_audio.wav"
+    audio_asset = build_audio_track_for_script(
+        script=script,
         out_path=audio_path,
         settings=settings,
         custom_audio=custom_audio,
-        target_duration_sec=natural_duration,
     )
 
     mp4_path = out_dir / f"{script.topic_id}.mp4"
