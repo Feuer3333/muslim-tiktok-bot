@@ -43,7 +43,7 @@ class Settings:
     # Emotional English narrator (Edge Neural TTS - free, warm & reflective pacing)
     edge_tts_voice: str = "en-GB-RyanNeural"
     edge_tts_rate: str = "-10%"
-    edge_tts_pitch: str = "-2Hz"
+    edge_tts_pitch: str = "+0Hz"
 
     # Native Arabic narrator for Dhikr/Duas (NEVER reads Arabic with English accent!)
     arabic_tts_voice: str = "ar-SA-HamedNeural"
@@ -86,7 +86,7 @@ class Settings:
             tiktok_is_aigc=os.getenv("TIKTOK_IS_AIGC", "true").lower() in ("1", "true", "yes"),
             edge_tts_voice=os.getenv("EDGE_TTS_VOICE", "en-GB-RyanNeural"),
             edge_tts_rate=os.getenv("EDGE_TTS_RATE", "-10%"),
-            edge_tts_pitch=os.getenv("EDGE_TTS_PITCH", "-2Hz"),
+            edge_tts_pitch=os.getenv("EDGE_TTS_PITCH", "+0Hz"),
             arabic_tts_voice=os.getenv("ARABIC_TTS_VOICE", "ar-SA-HamedNeural"),
             arabic_tts_rate=os.getenv("ARABIC_TTS_RATE", "-12%"),
             quran_reciter=os.getenv("QURAN_RECITER", "Yasser_Ad-Dussary_128kbps"),

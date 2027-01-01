@@ -171,6 +171,14 @@ class TestMuslimTikTokPipeline(unittest.TestCase):
         )
         self.assertEqual(extract_code_from_input("abc123"), "abc123")
 
+    def test_tts_text_sanitization_removes_problematic_punctuation(self) -> None:
+        from muslim_tiktok.voiceover import _sanitize_tts_text
+
+        cleaned = _sanitize_tts_text("Don’t scroll... Allah sees you — always.")
+        self.assertNotIn("...", cleaned)
+        self.assertNotIn("—", cleaned)
+        self.assertIn("Don't scroll,", cleaned)
+
 
 if __name__ == "__main__":
     unittest.main()

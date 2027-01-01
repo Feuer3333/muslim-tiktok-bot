@@ -196,31 +196,85 @@ def _synthesize_quran_qari_pcm(
     return None, ""
 
 
+BACKUP_ENGLISH_VOICES = (
+    "en-GB-RyanNeural",
+    "en-US-AndrewNeural",
+    "en-GB-ThomasNeural",
+    "en-US-GuyNeural",
+)
+BACKUP_ARABIC_VOICES = (
+    "ar-SA-HamedNeural",
+    "ar-AE-HamdanNeural",
+    "ar-EG-ShakirNeural",
+)
+
+
+def _sanitize_tts_text(text: str) -> str:
+    """Clean typography characters that occasionally trigger Edge TTS NoAudioReceived errors."""
+    cleaned = (
+        text.replace("...", ",")
+        .replace("…", ",")
+        .replace("—", ", ")
+        .replace("–", ", ")
+        .replace("“", '"')
+        .replace("”", '"')
+        .replace("’", "'")
+        .replace("‘", "'")
+    )
+    return " ".join(cleaned.split()).strip()
+
+
 def _synthesize_edge_tts_file(
     text: str,
     out_mp3: Path,
     voice: str,
     rate: str = "-10%",
     pitch: str = "+0Hz",
-) -> bool:
-    """Synthesize speech using Microsoft Edge Neural TTS (free, high-quality)."""
+    backup_voices: tuple[str, ...] = (),
+) -> tuple[bool, str]:
+    """Synthesize speech via Microsoft Edge Neural TTS with automatic retries and backup voices."""
     try:
         import edge_tts
     except ImportError:
-        return False
+        return False, ""
 
-    async def _run() -> None:
-        kwargs: dict[str, str] = {"text": text, "voice": voice, "rate": rate}
-        if pitch and pitch != "+0Hz":
-            kwargs["pitch"] = pitch
+    import time
+
+    spoken = _sanitize_tts_text(text)
+    if not spoken:
+        return False, ""
+
+    # Build ordered attempt plan: (voice, rate, pitch)
+    attempts: list[tuple[str, str, str]] = []
+    if pitch and pitch != "+0Hz":
+        attempts.append((voice, rate, pitch))
+    attempts.append((voice, rate, "+0Hz"))
+    attempts.append((voice, "+0%", "+0Hz"))
+    for bv in backup_voices:
+        if bv != voice:
+            attempts.append((bv, rate, "+0Hz"))
+            attempts.append((bv, "+0%", "+0Hz"))
+
+    async def _run_once(v: str, r: str, p: str) -> None:
+        kwargs: dict[str, str] = {"text": spoken, "voice": v, "rate": r}
+        if p and p != "+0Hz":
+            kwargs["pitch"] = p
         communicate = edge_tts.Communicate(**kwargs)
         await communicate.save(str(out_mp3))
 
-    try:
-        asyncio.run(_run())
-        return out_mp3.is_file() and out_mp3.stat().st_size > 1024
-    except Exception:
-        return False
+    for attempt_idx, (v, r, p) in enumerate(attempts):
+        if attempt_idx > 0:
+            time.sleep(min(1.2, 0.35 * attempt_idx))
+        try:
+            if out_mp3.exists():
+                out_mp3.unlink()
+            asyncio.run(_run_once(v, r, p))
+            if out_mp3.is_file() and out_mp3.stat().st_size > 1024:
+                return True, f"edge_tts:{v}"
+        except Exception as exc:
+            print(f"[Audio] Retry {attempt_idx + 1}/{len(attempts)} ({v}, rate={r}): {exc}", flush=True)
+            continue
+    return False, ""
 
 
 def _synthesize_openai_tts_file(text: str, out_wav: Path, settings: Settings) -> bool:
@@ -281,6 +335,15 @@ def _synthesize_elevenlabs_tts_file(text: str, out_mp3: Path, settings: Settings
         return False
 
 
+def _is_audible(pcm: array) -> bool:
+    """Confirm decoded PCM actually contains audible speech (not dead silence)."""
+    if len(pcm) < int(MASTER_SAMPLE_RATE * 0.25):
+        return False
+    step = max(1, len(pcm) // 4000)
+    peak = max((abs(pcm[i]) for i in range(0, len(pcm), step)), default=0)
+    return peak >= 250
+
+
 def _synthesize_beat_pcm(
     beat: ScriptBeat,
     idx: int,
@@ -292,55 +355,66 @@ def _synthesize_beat_pcm(
     if beat.lang == "quran":
         if beat.quran_ayahs:
             qari_pcm, provider = _synthesize_quran_qari_pcm(beat.quran_ayahs, settings)
-            if qari_pcm is not None:
+            if qari_pcm is not None and _is_audible(qari_pcm):
                 return qari_pcm, provider
-        # Offline/network fallback -> NATIVE Arabic voice (never English!)
         ar_mp3 = work_dir / f"beat_{idx:02d}_ar_quran.mp3"
-        if _synthesize_edge_tts_file(
+        ok, prov = _synthesize_edge_tts_file(
             beat.display_ar or beat.spoken_text,
             ar_mp3,
             voice=settings.arabic_tts_voice,
             rate=settings.arabic_tts_rate,
-        ):
+            backup_voices=BACKUP_ARABIC_VOICES,
+        )
+        if ok:
             pcm = _normalize_pcm(_trim_silence(_decode_to_pcm48k_mono(ar_mp3)))
-            return pcm, f"edge_tts:{settings.arabic_tts_voice}"
+            if _is_audible(pcm):
+                return pcm, prov
 
     # 2. Native Arabic Dhikr / Dua (ALWAYS native Arabic voice, never English accent!)
     elif beat.lang == "ar":
         ar_mp3 = work_dir / f"beat_{idx:02d}_ar.mp3"
-        if _synthesize_edge_tts_file(
+        ok, prov = _synthesize_edge_tts_file(
             beat.spoken_text,
             ar_mp3,
             voice=settings.arabic_tts_voice,
             rate=settings.arabic_tts_rate,
-        ):
+            backup_voices=BACKUP_ARABIC_VOICES,
+        )
+        if ok:
             pcm = _normalize_pcm(_trim_silence(_decode_to_pcm48k_mono(ar_mp3)), target_rms=4400.0)
-            return pcm, f"edge_tts:{settings.arabic_tts_voice}"
+            if _is_audible(pcm):
+                return pcm, prov
 
     # 3. Emotional English Narration
     else:
         el_mp3 = work_dir / f"beat_{idx:02d}_el.mp3"
         if _synthesize_elevenlabs_tts_file(beat.spoken_text, el_mp3, settings):
             pcm = _normalize_pcm(_trim_silence(_decode_to_pcm48k_mono(el_mp3)))
-            return pcm, "elevenlabs"
+            if _is_audible(pcm):
+                return pcm, "elevenlabs"
 
         oa_wav = work_dir / f"beat_{idx:02d}_oa.wav"
         if _synthesize_openai_tts_file(beat.spoken_text, oa_wav, settings):
             pcm = _normalize_pcm(_trim_silence(_decode_to_pcm48k_mono(oa_wav)))
-            return pcm, "openai_tts"
+            if _is_audible(pcm):
+                return pcm, "openai_tts"
 
         en_mp3 = work_dir / f"beat_{idx:02d}_en.mp3"
-        if _synthesize_edge_tts_file(
+        ok, prov = _synthesize_edge_tts_file(
             beat.spoken_text,
             en_mp3,
             voice=settings.edge_tts_voice,
             rate=settings.edge_tts_rate,
             pitch=settings.edge_tts_pitch,
-        ):
+            backup_voices=BACKUP_ENGLISH_VOICES,
+        )
+        if ok:
             pcm = _normalize_pcm(_trim_silence(_decode_to_pcm48k_mono(en_mp3)))
-            return pcm, f"edge_tts:{settings.edge_tts_voice}"
+            if _is_audible(pcm):
+                return pcm, prov
 
     # Offline fallback: silent placeholder timed naturally to reading speed (rain bed fills softly)
+    print(f"[Audio] WARNING: Beat {idx + 1} ({beat.lang}) fell back to silent ambient.", flush=True)
     words = max(len((beat.display_en or beat.display_ar).split()), 5)
     est_sec = max(2.8, min(7.5, words * 0.34))
     return array("h", [0]) * int(est_sec * MASTER_SAMPLE_RATE), "ambient_fallback"
@@ -441,6 +515,10 @@ def build_audio_track_for_script(
         pcm, provider = _synthesize_beat_pcm(beat, idx, clips_dir, settings)
         if provider not in providers_used:
             providers_used.append(provider)
+        print(
+            f"[Audio] Beat {idx + 1}/{len(script.beats)} ({beat.lang}) -> {provider} ({len(pcm) / MASTER_SAMPLE_RATE:.1f}s)",
+            flush=True,
+        )
 
         master.extend(pcm)
         speech_end_sample = len(master)
