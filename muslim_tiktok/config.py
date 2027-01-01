@@ -52,6 +52,8 @@ class Settings:
     # Authentic Quran Qari recitation from EveryAyah.com (e.g. Yasser_Ad-Dussary_128kbps, Alafasy_128kbps)
     quran_reciter: str = "Yasser_Ad-Dussary_128kbps"
     enable_ambient_rain: bool = True
+    # Automatically verify Arabic Quran verses live against Quran.com v4 API & block AI hallucinations
+    strict_verified: bool = True
 
     # Optional paid AI providers for script variation & voiceover
     openai_api_key: str = ""
@@ -91,6 +93,7 @@ class Settings:
             arabic_tts_rate=os.getenv("ARABIC_TTS_RATE", "-12%"),
             quran_reciter=os.getenv("QURAN_RECITER", "Yasser_Ad-Dussary_128kbps"),
             enable_ambient_rain=os.getenv("ENABLE_AMBIENT_RAIN", "true").lower() in ("1", "true", "yes"),
+            strict_verified=os.getenv("STRICT_VERIFIED", "true").lower() in ("1", "true", "yes"),
             openai_api_key=os.getenv("OPENAI_API_KEY", ""),
             openai_model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
             openai_tts_voice=os.getenv("OPENAI_TTS_VOICE", "onyx"),

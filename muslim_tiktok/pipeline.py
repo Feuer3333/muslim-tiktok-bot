@@ -94,6 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("list-topics", help="List all verified English Islamic viral video topics.")
+    sub.add_parser("verify-all", help="Audit all curated Arabic Quran verses live against official Quran.com v4 API.")
 
     gen = sub.add_parser("generate", help="Generate a 9:16 TikTok video locally without uploading.")
     gen.add_argument("--topic", default=None, help="Explicit topic ID (default: auto-rotate next unused topic).")
@@ -136,6 +137,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "list-topics":
         for i, topic in enumerate(CURATED_TOPICS, start=1):
             print(f"{i:02d}. {topic.id:<26} | {topic.category:<26} | {topic.verse_ref}")
+        return 0
+
+    if args.command == "verify-all":
+        from .verifier import verify_all_curated_topics
+
+        results = verify_all_curated_topics(settings.state_dir)
+        for i, res in enumerate(results, start=1):
+            print(f"{i:02d}. VERIFIED [OK] | {res.topic_id:<26} | {res.verse_ref:<26} | Ayahs: {', '.join(res.matched_ayahs)}")
+        print(f"\nAll {len(results)} topics verified verbatim against official Quran.com v4 API.")
         return 0
 
     if args.command in ("auth", "auth-server"):

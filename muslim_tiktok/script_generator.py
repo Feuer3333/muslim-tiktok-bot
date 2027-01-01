@@ -338,7 +338,9 @@ def generate_script(
     use_ai: bool = True,
     verify_live_quran: bool = False,
 ) -> VideoScript:
-    """Build a verified, emotional English + Arabic TikTok script."""
+    """Build and verify an emotional English + Arabic TikTok script."""
+    from .verifier import verify_script_integrity
+
     topic = pick_next_topic(settings.state_dir, topic_id=topic_id)
     verse_text = topic.verse_text
 
@@ -377,7 +379,7 @@ def generate_script(
         cta=cta,
     )
 
-    return VideoScript(
+    script = VideoScript(
         topic_id=topic.id,
         episode=topic.episode,
         category=topic.category,
@@ -399,3 +401,18 @@ def generate_script(
         generated_with_ai=ai_used,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
+
+    # Automatic Anti-Hallucination & Quran.com Arabic Verification Guard
+    require_online = bool(verify_live_quran or settings.strict_verified)
+    check = verify_script_integrity(
+        script=script,
+        original_topic=topic,
+        state_dir=settings.state_dir,
+        require_online_check=require_online,
+    )
+    if check.verified_online:
+        print(
+            f"[Verify] Quran.com OK -> {check.verse_ref} ({', '.join(check.matched_ayahs)}) verified verbatim.",
+            flush=True,
+        )
+    return script

@@ -179,6 +179,50 @@ class TestMuslimTikTokPipeline(unittest.TestCase):
         self.assertNotIn("—", cleaned)
         self.assertIn("Don't scroll,", cleaned)
 
+    def test_verifier_blocks_altered_quran_and_ai_hallucinations(self) -> None:
+        from muslim_tiktok.verifier import VerificationError, check_ai_prose_safety, verify_quran_arabic_match
+
+        # 1. Fake/hallucinated Arabic word must be rejected against official Quran.com 94:5
+        with TemporaryDirectory() as tmp:
+            cache_file = Path(tmp) / "cache.json"
+            cache_file.write_text(
+                json.dumps(
+                    {
+                        "94:5": {
+                            "verse_key": "94:5",
+                            "text_imlaei": "فَإِنَّ مَعَ الْعُسْرِ يُسْرًا",
+                            "text_imlaei_simple": "فان مع العسر يسرا",
+                            "text_uthmani": "فَإِنَّ مَعَ ٱلْعُسْرِ يُسْرًا",
+                            "translation_saheeh": "For indeed, with hardship will be ease.",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # Authentic verse passes
+            keys, _, _ = verify_quran_arabic_match("فَإِنَّ مَعَ الْعُسْرِ يُسْرًا", [(94, 5)], cache_file=cache_file)
+            self.assertEqual(keys, ["94:5"])
+
+            # Hallucinated/corrupted Arabic word MUST raise VerificationError
+            with self.assertRaises(VerificationError):
+                verify_quran_arabic_match("فَإِنَّ مَعَ الْعُسْرِ كَلِمَةٌ خَاطِئَةٌ", [(94, 5)], cache_file=cache_file)
+
+        # 2. Unverified Hadith attribution or Fiqh ruling inside AI prose MUST be blocked
+        with self.assertRaises(VerificationError):
+            check_ai_prose_safety(
+                segments=["Remember the Prophet said something unverified here."],
+                hook="Pause for a second.",
+                cta="Share this.",
+                generated_with_ai=True,
+            )
+        with self.assertRaises(VerificationError):
+            check_ai_prose_safety(
+                segments=["Doing this action is haram according to a fatwa."],
+                hook="Pause for a second.",
+                cta="Share this.",
+                generated_with_ai=True,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
