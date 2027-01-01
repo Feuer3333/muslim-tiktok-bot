@@ -69,10 +69,10 @@ class TestMuslimTikTokPipeline(unittest.TestCase):
         self.assertEqual(small.chunk_size, 5 * 1024 * 1024)
         self.assertEqual(small.ranges, [(0, 5 * 1024 * 1024 - 1)])
 
-        large_size = 75 * 1024 * 1024  # 75 MB -> 7 chunks of 10MB, final chunk 15MB
+        large_size = 18 * 1024 * 1024  # 18 MB -> 3 chunks of 5MB, final chunk 8MB
         large = compute_upload_chunks(large_size)
-        self.assertEqual(large.total_chunk_count, 7)
-        self.assertEqual(large.ranges[0], (0, 10 * 1024 * 1024 - 1))
+        self.assertEqual(large.total_chunk_count, 3)
+        self.assertEqual(large.ranges[0], (0, 5 * 1024 * 1024 - 1))
         self.assertEqual(large.ranges[-1][1], large_size - 1)
 
     def test_direct_post_sets_is_aigc_and_validates_privacy(self) -> None:

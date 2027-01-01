@@ -750,7 +750,7 @@ def render_tiktok_video(
             video_stream.width = width
             video_stream.height = height
             video_stream.pix_fmt = "yuv420p"
-            video_stream.options = {"preset": "veryfast", "crf": "21"}
+            video_stream.options = {"preset": "veryfast", "crf": "24", "maxrate": "4500k", "bufsize": "9000k"}
 
             audio_stream = output.add_stream("aac", rate=48000)
             audio_stream.bit_rate = 192000

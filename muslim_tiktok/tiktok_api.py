@@ -42,8 +42,8 @@ INBOX_INIT_URL = f"{API_BASE}/v2/post/publish/inbox/video/init/"
 DIRECT_INIT_URL = f"{API_BASE}/v2/post/publish/video/init/"
 STATUS_FETCH_URL = f"{API_BASE}/v2/post/publish/status/fetch/"
 
-MAX_SINGLE_CHUNK_BYTES = 64 * 1024 * 1024  # 64 MB
-MULTI_CHUNK_BYTES = 10 * 1024 * 1024       # 10 MB (within TikTok 5MB-64MB spec)
+MAX_SINGLE_CHUNK_BYTES = 10 * 1024 * 1024  # 10 MB (larger files split into fast 5 MB chunks)
+MULTI_CHUNK_BYTES = 5 * 1024 * 1024        # 5 MB (TikTok official min chunk size: 5 MB)
 
 
 class TikTokAPIError(RuntimeError):
@@ -389,29 +389,46 @@ class TikTokClient:
     # Low-level HTTP helpers (stdlib urllib — zero extra dependencies)
     # ------------------------------------------------------------------
     def _upload_chunks(self, video_path: Path, upload_url: str, plan: ChunkPlan) -> None:
+        total_chunks = len(plan.ranges)
         with video_path.open("rb") as fh:
-            for start, end in plan.ranges:
+            for idx, (start, end) in enumerate(plan.ranges, start=1):
                 fh.seek(start)
                 chunk = fh.read(end - start + 1)
+                mb = len(chunk) / (1024 * 1024)
                 headers = {
                     "Content-Type": "video/mp4",
                     "Content-Length": str(len(chunk)),
                     "Content-Range": f"bytes {start}-{end}/{plan.video_size}",
                 }
-                req = urllib.request.Request(upload_url, data=chunk, headers=headers, method="PUT")
-                try:
-                    with urllib.request.urlopen(req, timeout=120) as resp:
-                        if resp.status not in (200, 201, 206):
-                            raise TikTokAPIError(
-                                f"Chunk upload returned unexpected HTTP {resp.status}",
-                                status_code=resp.status,
-                            )
-                except urllib.error.HTTPError as exc:
-                    body = exc.read().decode("utf-8", errors="replace")
-                    raise TikTokAPIError(
-                        f"Chunk upload HTTP {exc.code}: {body}",
-                        status_code=exc.code,
-                    ) from exc
+                last_exc: Exception | None = None
+                for attempt in range(1, 4):
+                    print(
+                        f"[TikTok] Uploading chunk {idx}/{total_chunks} ({mb:.1f} MB, attempt {attempt}/3)...",
+                        flush=True,
+                    )
+                    req = urllib.request.Request(upload_url, data=chunk, headers=headers, method="PUT")
+                    try:
+                        with urllib.request.urlopen(req, timeout=300) as resp:
+                            if resp.status not in (200, 201, 206):
+                                raise TikTokAPIError(
+                                    f"Chunk upload returned unexpected HTTP {resp.status}",
+                                    status_code=resp.status,
+                                )
+                        last_exc = None
+                        break
+                    except urllib.error.HTTPError as exc:
+                        body = exc.read().decode("utf-8", errors="replace")
+                        raise TikTokAPIError(
+                            f"Chunk upload HTTP {exc.code}: {body}",
+                            status_code=exc.code,
+                        ) from exc
+                    except (TimeoutError, urllib.error.URLError, OSError) as exc:
+                        last_exc = exc
+                        if attempt < 3:
+                            print(f"[TikTok] Chunk {idx} timed out ({exc}), retrying in {attempt * 3}s...", flush=True)
+                            time.sleep(attempt * 3)
+                if last_exc is not None:
+                    raise TikTokAPIError(f"Chunk {idx}/{total_chunks} upload failed after 3 attempts: {last_exc}") from last_exc
 
     def _post_form(self, url: str, form: dict[str, str]) -> dict[str, Any]:
         encoded = urllib.parse.urlencode(form).encode("utf-8")
