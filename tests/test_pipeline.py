@@ -235,6 +235,44 @@ class TestMuslimTikTokPipeline(unittest.TestCase):
             kb = apply_ken_burns(over, 180, 320, progress=0.5, variant=variant)
             self.assertEqual(kb.size, (180, 320))
 
+    def test_instagram_reels_dry_run_and_publish_flow(self) -> None:
+        from muslim_tiktok.instagram_api import InstagramClient
+
+        with TemporaryDirectory() as tmp:
+            fake_mp4 = Path(tmp) / "reel.mp4"
+            fake_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 2048)
+
+            settings = Settings(
+                instagram_access_token="IGAA_test_token",
+                instagram_user_id="17841400000001",
+                instagram_auth_mode="instagram",
+            )
+            client = InstagramClient(settings)
+
+            # 1. Dry-run builds exact Meta graph.instagram.com REELS container payload
+            dry = client.publish_reel(video_path=fake_mp4, caption="Peace #islam", dry_run=True)
+            self.assertTrue(dry["dry_run"])
+            self.assertEqual(dry["platform"], "instagram")
+            self.assertIn("graph.instagram.com", dry["container_endpoint"])
+            self.assertEqual(dry["payload"]["media_type"], "REELS")
+
+            # 2. Mocked live publish: stage -> create container -> poll FINISHED -> publish
+            with patch(
+                "muslim_tiktok.instagram_api.stage_video_to_temp_https_url",
+                return_value="https://tmpfiles.org/dl/123/reel.mp4",
+            ), patch(
+                "muslim_tiktok.instagram_api._http_json",
+                side_effect=[
+                    {"id": "container_999"},
+                    {"status_code": "FINISHED"},
+                    {"id": "media_777"},
+                ],
+            ):
+                live = client.publish_reel(video_path=fake_mp4, caption="Peace #islam", dry_run=False)
+                self.assertEqual(live["status"], "PUBLISHED")
+                self.assertEqual(live["container_id"], "container_999")
+                self.assertEqual(live["media_id"], "media_777")
+
 
 if __name__ == "__main__":
     unittest.main()

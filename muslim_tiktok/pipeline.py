@@ -10,6 +10,7 @@ from typing import Any
 
 from .config import Settings
 from .content_library import CURATED_TOPICS
+from .instagram_api import InstagramClient
 from .oauth_server import run_oauth_login_flow
 from .script_generator import generate_script, mark_topic_used
 from .tiktok_api import TikTokClient
@@ -24,7 +25,7 @@ def generate_video_bundle(
     verify_quran: bool = False,
     custom_audio: Path | None = None,
 ) -> dict[str, Any]:
-    """Generate a complete TikTok video package (script.json + multi-voice audio + 9:16 MP4)."""
+    """Generate a complete vertical video package (script.json + multi-voice audio + 9:16 MP4)."""
     script = generate_script(
         settings=settings,
         topic_id=topic_id,
@@ -86,17 +87,45 @@ def upload_video_bundle(
     raise ValueError(f"Unsupported TIKTOK_POST_MODE '{post_mode}'. Use 'draft' or 'direct'.")
 
 
+def publish_instagram_bundle(
+    settings: Settings,
+    video_path: Path,
+    caption: str,
+    video_url: str | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Publish a rendered 9:16 MP4 directly as an Instagram Reel via official Meta API."""
+    client = InstagramClient(settings)
+    return client.publish_reel(
+        video_path=video_path,
+        caption=caption,
+        video_url=video_url,
+        share_to_feed=settings.instagram_share_to_feed,
+        dry_run=dry_run,
+    )
+
+
+def _format_viral_caption(meta: dict[str, Any]) -> str:
+    sc = meta.get("script", {})
+    caption = str(sc.get("caption", "")).strip()
+    hashtags = " ".join(sc.get("hashtags", [])[:5])
+    verse_ref = str(sc.get("verse_ref", "")).strip()
+    return f"{caption} Type 'Ameen' if this reached you at the right time. ({verse_ref})\n\n{hashtags}"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="muslim-tiktok-bot",
-        description="Automated English Islamic TikTok video generator + official TikTok API v2 uploader.",
+        description="Automated English Islamic vertical video generator + official TikTok & Instagram Reels publisher.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("list-topics", help="List all verified English Islamic viral video topics.")
     sub.add_parser("verify-all", help="Audit all curated Arabic Quran verses live against official Quran.com v4 API.")
+    sub.add_parser("ig-check", help="Verify your Instagram Access Token and display your connected IG account ID.")
+    sub.add_parser("ig-refresh", help="Refresh your 60-day Instagram long-lived access token.")
 
-    gen = sub.add_parser("generate", help="Generate a 9:16 TikTok video locally without uploading.")
+    gen = sub.add_parser("generate", help="Generate a 9:16 video locally without uploading.")
     gen.add_argument("--topic", default=None, help="Explicit topic ID (default: auto-rotate next unused topic).")
     gen.add_argument("--no-ai", action="store_true", help="Use curated verified script directly without OpenAI/Gemini.")
     gen.add_argument("--verify-quran", action="store_true", help="Cross-check verse text live via Quran.com API.")
@@ -118,28 +147,41 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--privacy", default=None, help="Direct Post privacy (SELF_ONLY, PUBLIC_TO_EVERYONE, etc.).")
     up.add_argument("--dry-run", action="store_true", help="Print API payload without sending to TikTok.")
 
-    daily = sub.add_parser("run-daily", help="Generate today's video and upload it via TikTok API.")
+    ig_up = sub.add_parser("ig-upload", help="Publish an existing 9:16 MP4 directly as an Instagram Reel.")
+    ig_up.add_argument("--video", type=Path, required=True, help="Path to local MP4 file.")
+    ig_up.add_argument(
+        "--caption",
+        default="Take a breath and remember Allah today. Type 'Ameen' if this reached you at the right time.\n\n#islam #quran #islamicreminders #muslimreels #tawakkul",
+        help="Instagram Reel caption + hashtags.",
+    )
+    ig_up.add_argument("--video-url", default=None, help="Optional already-public HTTPS MP4 URL (skips auto staging).")
+    ig_up.add_argument("--dry-run", action="store_true", help="Print Instagram API payload without publishing.")
+
+    daily = sub.add_parser("run-daily", help="Generate today's video and publish to TikTok, Instagram Reels, or both.")
     daily.add_argument("--topic", default=None, help="Optional topic override.")
     daily.add_argument("--no-ai", action="store_true", help="Skip external LLM variation.")
     daily.add_argument("--verify-quran", action="store_true", help="Cross-check verse via Quran.com API.")
     daily.add_argument("--audio-file", type=Path, default=None, help="Optional custom audio file.")
     daily.add_argument("--quran-first", action="store_true", help="Start at 0:00 with real Qari recitation + English hook on screen.")
+    daily.add_argument(
+        "--platform",
+        choices=("tiktok", "instagram", "both"),
+        default="tiktok",
+        help="Target platform(s): tiktok (default), instagram, or both.",
+    )
     daily.add_argument("--mode", choices=("draft", "direct"), default=None, help="Override TIKTOK_POST_MODE.")
     daily.add_argument("--privacy", default=None, help="Override TIKTOK_PRIVACY_LEVEL.")
-    daily.add_argument("--dry-run", action="store_true", help="Generate real video, simulate TikTok API call.")
+    daily.add_argument("--video-url", default=None, help="Optional public HTTPS URL for Instagram Reel.")
+    daily.add_argument("--dry-run", action="store_true", help="Generate real video, simulate API uploads.")
 
     return parser
 
 
 def _print_copy_paste_caption(meta: dict[str, Any]) -> None:
-    """Print a ready-to-paste viral TikTok caption with comment trigger for Draft uploads."""
-    sc = meta.get("script", {})
-    caption = str(sc.get("caption", "")).strip()
-    hashtags = " ".join(sc.get("hashtags", [])[:5])
-    verse_ref = str(sc.get("verse_ref", "")).strip()
-    suggested = f"{caption} Type 'Ameen' if this reached you at the right time. ({verse_ref})\n{hashtags}"
+    """Print a ready-to-paste viral caption with comment trigger for Draft posting."""
+    suggested = _format_viral_caption(meta)
     print("\n" + "=" * 66)
-    print("COPY-PASTE TIKTOK CAPTION (for Draft posting & more comments):")
+    print("COPY-PASTE CAPTION (for TikTok Drafts / Reels & more comments):")
     print("-" * 66)
     print(suggested)
     print("=" * 66 + "\n", flush=True)
@@ -165,6 +207,16 @@ def main(argv: list[str] | None = None) -> int:
         for i, res in enumerate(results, start=1):
             print(f"{i:02d}. VERIFIED [OK] | {res.topic_id:<26} | {res.verse_ref:<26} | Ayahs: {', '.join(res.matched_ayahs)}")
         print(f"\nAll {len(results)} topics verified verbatim against official Quran.com v4 API.")
+        return 0
+
+    if args.command == "ig-check":
+        info = InstagramClient(settings).get_account_info()
+        print(json.dumps(info, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.command == "ig-refresh":
+        refreshed = InstagramClient(settings).refresh_long_lived_token()
+        print(json.dumps(refreshed, indent=2, ensure_ascii=False))
         return 0
 
     if args.command in ("auth", "auth-server"):
@@ -196,6 +248,17 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0
 
+    if args.command == "ig-upload":
+        res = publish_instagram_bundle(
+            settings=settings,
+            video_path=args.video,
+            caption=args.caption,
+            video_url=args.video_url,
+            dry_run=args.dry_run,
+        )
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0
+
     if args.command == "run-daily":
         meta = generate_video_bundle(
             settings=settings,
@@ -204,17 +267,31 @@ def main(argv: list[str] | None = None) -> int:
             verify_quran=args.verify_quran,
             custom_audio=args.audio_file,
         )
-        upload_res = upload_video_bundle(
-            settings=settings,
-            video_path=Path(meta["video_path"]),
-            title=meta["script"]["tiktok_title"],
-            mode=args.mode,
-            privacy_level=args.privacy,
-            dry_run=args.dry_run,
-        )
+        result: dict[str, Any] = {"generated": meta}
+        video_path = Path(meta["video_path"])
+
+        if args.platform in ("tiktok", "both"):
+            result["tiktok_upload"] = upload_video_bundle(
+                settings=settings,
+                video_path=video_path,
+                title=meta["script"]["tiktok_title"],
+                mode=args.mode,
+                privacy_level=args.privacy,
+                dry_run=args.dry_run,
+            )
+
+        if args.platform in ("instagram", "both"):
+            result["instagram_publish"] = publish_instagram_bundle(
+                settings=settings,
+                video_path=video_path,
+                caption=_format_viral_caption(meta),
+                video_url=args.video_url,
+                dry_run=args.dry_run,
+            )
+
         if not args.dry_run:
             mark_topic_used(settings.state_dir, meta["script"]["topic_id"])
-        print(json.dumps({"generated": meta, "tiktok_upload": upload_res}, indent=2, ensure_ascii=False))
+        print(json.dumps(result, indent=2, ensure_ascii=False))
         _print_copy_paste_caption(meta)
         return 0
 

@@ -66,6 +66,13 @@ class Settings:
     # "cinematic" (always crisp unified 6-scene Ken Burns aesthetic), or "video" (real B-roll)
     broll_mode: str = "auto"
 
+    # Optional Instagram Reels Publishing API (Meta Instagram Platform)
+    # Simplest mode ("instagram"): Instagram Login token from Meta for Developers (NO Facebook Page needed!)
+    instagram_access_token: str = ""
+    instagram_user_id: str = ""  # Optional: auto-discovered via /me when blank
+    instagram_auth_mode: str = "instagram"  # "instagram" (graph.instagram.com) or "facebook" (graph.facebook.com)
+    instagram_share_to_feed: bool = True
+
     # Optional FREE B-Roll Video API keys (Pixabay is instant & free: https://pixabay.com/api/docs/)
     pixabay_api_key: str = ""
     pexels_api_key: str = ""
@@ -112,6 +119,10 @@ class Settings:
             viral_tight_mode=os.getenv("VIRAL_TIGHT_MODE", "true").lower() in ("1", "true", "yes"),
             open_with_quran=os.getenv("OPEN_WITH_QURAN", "false").lower() in ("1", "true", "yes"),
             broll_mode=os.getenv("BROLL_MODE", "auto").lower(),
+            instagram_access_token=os.getenv("INSTAGRAM_ACCESS_TOKEN", ""),
+            instagram_user_id=os.getenv("INSTAGRAM_USER_ID", ""),
+            instagram_auth_mode=os.getenv("INSTAGRAM_AUTH_MODE", "instagram").lower(),
+            instagram_share_to_feed=os.getenv("INSTAGRAM_SHARE_TO_FEED", "true").lower() in ("1", "true", "yes"),
             pixabay_api_key=os.getenv("PIXABAY_API_KEY", ""),
             pexels_api_key=os.getenv("PEXELS_API_KEY", ""),
             openai_api_key=os.getenv("OPENAI_API_KEY", ""),
