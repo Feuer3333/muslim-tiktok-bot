@@ -306,7 +306,7 @@ def build_beats(
             ),
         ]
 
-    selected_body = body_segments[:1] if tight_mode else body_segments
+    selected_body = body_segments[:3] if tight_mode else body_segments
     for seg in selected_body:
         beats.append(
             ScriptBeat(
@@ -315,7 +315,7 @@ def build_beats(
                 display_en=seg,
                 spoken_text=seg,
                 label=f"{category.upper()}  •  {episode}",
-                pause_after_sec=0.18,
+                pause_after_sec=0.22,
             )
         )
 
