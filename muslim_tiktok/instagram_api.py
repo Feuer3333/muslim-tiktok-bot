@@ -131,53 +131,68 @@ def _multipart_upload(
         return resp.read().decode("utf-8", errors="replace").strip()
 
 
-def stage_video_to_temp_https_url(video_path: Path) -> str:
-    """Stage a local MP4 to an expiring public HTTPS URL so Meta's servers can fetch it.
+def _verify_direct_mp4_url(url: str, timeout: int = 12) -> bool:
+    """Confirm a public URL serves actual binary MP4 bytes (not an HTML interstitial page)."""
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "facebookexternalhit/1.1", "Range": "bytes=0-31"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            head = resp.read(32)
+            if "text/html" in ctype or head.lstrip().startswith((b"<!", b"<html", b"<HTML")):
+                return False
+            return b"ftyp" in head or "video/" in ctype or "octet-stream" in ctype
+    except Exception:
+        return False
 
-    Tries:
-      1. tmpfiles.org (direct `/dl/` URL, auto-expires after 60 minutes)
-      2. litterbox.catbox.moe (1-hour auto-expiring temporary host)
-    """
+
+def stage_video_to_temp_https_url(video_path: Path) -> str:
+    """Stage a local MP4 to an expiring public HTTPS URL that serves raw MP4 bytes for Meta."""
     if not video_path.is_file():
         raise FileNotFoundError(f"Video file not found: {video_path}")
 
     errors: list[str] = []
 
-    # Provider 1: tmpfiles.org (60-minute auto-expiry)
+    # Provider 1: litterbox.catbox.moe (1-hour auto-expiring direct binary host)
     try:
-        print(f"[Instagram] Staging {video_path.name} to temporary HTTPS host (tmpfiles.org)...", flush=True)
-        raw = _multipart_upload("https://tmpfiles.org/api/v1/upload", "file", video_path)
-        parsed = json.loads(raw)
-        page_url = str(parsed.get("data", {}).get("url", "")).strip()
-        if page_url:
-            # Convert https://tmpfiles.org/12345/video.mp4 -> https://tmpfiles.org/dl/12345/video.mp4
-            direct_url = page_url.replace("http://", "https://").replace("tmpfiles.org/", "tmpfiles.org/dl/", 1)
-            print(f"[Instagram] Staged public URL ready: {direct_url}", flush=True)
-            return direct_url
-        errors.append(f"tmpfiles.org unexpected response: {raw[:120]}")
-    except Exception as exc:
-        errors.append(f"tmpfiles.org failed: {exc}")
-
-    # Provider 2: litterbox.catbox.moe (1-hour auto-expiry)
-    try:
-        print(f"[Instagram] Trying fallback temporary HTTPS host (litterbox.catbox.moe)...", flush=True)
+        print(f"[Instagram] Staging {video_path.name} to temporary HTTPS host (litterbox.catbox.moe)...", flush=True)
         url_resp = _multipart_upload(
             "https://litterbox.catbox.moe/resources/internals/api.php",
             "fileToUpload",
             video_path,
             extra_fields={"reqtype": "fileupload", "time": "1h"},
+            timeout=90,
         )
-        if url_resp.startswith("https://"):
-            print(f"[Instagram] Staged public URL ready: {url_resp}", flush=True)
+        if url_resp.startswith("https://") and _verify_direct_mp4_url(url_resp):
+            print(f"[Instagram] Staged verified MP4 URL ready: {url_resp}", flush=True)
             return url_resp
-        errors.append(f"litterbox unexpected response: {url_resp[:120]}")
+        errors.append(f"litterbox returned non-MP4 or error: {url_resp[:120]}")
     except Exception as exc:
         errors.append(f"litterbox failed: {exc}")
 
+    # Provider 2: catbox.moe direct binary CDN
+    try:
+        print(f"[Instagram] Trying fallback direct MP4 host (catbox.moe)...", flush=True)
+        url_resp = _multipart_upload(
+            "https://catbox.moe/user/api.php",
+            "fileToUpload",
+            video_path,
+            extra_fields={"reqtype": "fileupload"},
+            timeout=90,
+        )
+        if url_resp.startswith("https://") and _verify_direct_mp4_url(url_resp):
+            print(f"[Instagram] Staged verified MP4 URL ready: {url_resp}", flush=True)
+            return url_resp
+        errors.append(f"catbox returned non-MP4 or error: {url_resp[:120]}")
+    except Exception as exc:
+        errors.append(f"catbox failed: {exc}")
+
     raise InstagramAPIError(
-        "Could not upload MP4 to a temporary public HTTPS host for Instagram. "
-        "Pass --video-url with a public HTTPS link or check internet connection. Details: "
-        + " | ".join(errors)
+        "Could not stage MP4 to a direct-download public HTTPS host for Instagram. "
+        "Pass --video-url with a direct MP4 link. Details: " + " | ".join(errors)
     )
 
 
@@ -281,18 +296,20 @@ class InstagramClient:
 
     def check_container_status(self, container_id: str) -> dict[str, Any]:
         token = self._require_token()
-        url = (
-            f"{self.graph_base}/{container_id}"
-            f"?fields=status_code,status&access_token={urllib.parse.quote(token)}"
-        )
-        return _http_json(url)
+        fields = "status_code,status,video_status" if self.auth_mode == "facebook" else "status_code,status"
+        url = f"{self.graph_base}/{container_id}?fields={fields}&access_token={urllib.parse.quote(token)}"
+        try:
+            return _http_json(url)
+        except InstagramAPIError:
+            fallback_url = f"{self.graph_base}/{container_id}?fields=status_code,status&access_token={urllib.parse.quote(token)}"
+            return _http_json(fallback_url)
 
     def wait_until_container_ready(
         self,
         container_id: str,
         *,
         poll_interval_sec: float = 5.0,
-        max_wait_sec: float = 240.0,
+        max_wait_sec: float = 180.0,
     ) -> dict[str, Any]:
         """Poll Meta's media container until video transcoding reaches FINISHED."""
         deadline = time.monotonic() + max_wait_sec
@@ -300,7 +317,9 @@ class InstagramClient:
         while time.monotonic() < deadline:
             last_status = self.check_container_status(container_id)
             code = str(last_status.get("status_code", "")).upper()
-            print(f"[Instagram] Processing Reel container {container_id}: {code or 'PENDING'}...", flush=True)
+            vstat = last_status.get("video_status")
+            extra = f" | {vstat}" if vstat else ""
+            print(f"[Instagram] Processing Reel container {container_id}: {code or 'PENDING'}{extra}", flush=True)
             if code in ("FINISHED", "PUBLISHED"):
                 return last_status
             if code in ("ERROR", "EXPIRED"):
@@ -316,6 +335,70 @@ class InstagramClient:
             code="TIMEOUT",
             payload=last_status,
         )
+
+    def _upload_via_facebook_rupload(
+        self,
+        *,
+        container_endpoint: str,
+        token: str,
+        headers: dict[str, str],
+        video_path: Path,
+        caption: str,
+        share_to_feed: bool,
+    ) -> str:
+        """Create a resumable REELS container and POST raw MP4 bytes to Meta's exact returned rupload URI."""
+        file_bytes = video_path.read_bytes()
+        last_exc: Exception | None = None
+
+        for attempt in range(1, 3):
+            try:
+                create_payload: dict[str, Any] = {
+                    "media_type": "REELS",
+                    "upload_type": "resumable",
+                    "caption": caption,
+                    "share_to_feed": share_to_feed,
+                    "thumb_offset": 100,
+                }
+                container_resp = _http_json(
+                    container_endpoint,
+                    method="POST",
+                    headers=headers,
+                    json_body=create_payload,
+                )
+                container_id = str(container_resp.get("id", "")).strip()
+                if not container_id:
+                    raise InstagramAPIError(f"Instagram did not return a container ID: {container_resp}")
+
+                # CRITICAL: Always POST to the EXACT `uri` returned by Meta (e.g. rupload.facebook.com/ig-api-upload/v27.0/...)
+                upload_url = str(container_resp.get("uri") or f"{FACEBOOK_RUPLOAD_BASE}/{container_id}").strip()
+                print(
+                    f"[Instagram] Direct upload attempt {attempt}/2 ({len(file_bytes) / (1024 * 1024):.1f} MB) -> {upload_url}",
+                    flush=True,
+                )
+                upload_resp = _http_json(
+                    upload_url,
+                    method="POST",
+                    headers={
+                        "Authorization": f"OAuth {token}",
+                        "offset": "0",
+                        "file_size": str(len(file_bytes)),
+                        "Content-Length": str(len(file_bytes)),
+                        "Content-Type": "application/octet-stream",
+                    },
+                    raw_body=file_bytes,
+                    timeout=300,
+                )
+                if upload_resp.get("success") is not True:
+                    raise InstagramAPIError(f"rupload did not confirm success=true: {upload_resp}")
+                print(f"[Instagram] Direct rupload accepted: {upload_resp}", flush=True)
+                return container_id
+            except InstagramAPIError as exc:
+                last_exc = exc
+                print(f"[Instagram] Direct rupload attempt {attempt}/2 failed: {exc}", flush=True)
+                if attempt < 2:
+                    time.sleep(3)
+
+        raise InstagramAPIError(f"Direct rupload failed after 2 attempts: {last_exc}")
 
     def publish_reel(
         self,
@@ -360,41 +443,20 @@ class InstagramClient:
         token = self._require_token()
         headers = {"Authorization": f"Bearer {token}"}
 
-        # Step 1: Create Reels media container (try direct rupload on Facebook Login, auto-fallback to temp HTTPS video_url)
+        # Step 1: Create Reels media container (try direct rupload using Meta's exact returned URI, else direct MP4 URL)
         container_id = ""
         if use_resumable:
             try:
-                create_payload: dict[str, Any] = {
-                    "media_type": "REELS",
-                    "upload_type": "resumable",
-                    "caption": trimmed_caption,
-                    "share_to_feed": share_to_feed,
-                    "thumb_offset": 100,
-                }
-                container_resp = _http_json(container_endpoint, method="POST", headers=headers, json_body=create_payload)
-                candidate_id = str(container_resp.get("id", "")).strip()
-                if not candidate_id:
-                    raise InstagramAPIError(f"Instagram did not return a container ID: {container_resp}")
-
-                # Upload local MP4 bytes directly to Meta's rupload server
-                file_bytes = video_path.read_bytes()
-                upload_url = f"{FACEBOOK_RUPLOAD_BASE}/{candidate_id}"
-                print(f"[Instagram] Uploading {len(file_bytes) / (1024 * 1024):.1f} MB directly to rupload.facebook.com...", flush=True)
-                _http_json(
-                    upload_url,
-                    method="POST",
-                    headers={
-                        "Authorization": f"OAuth {token}",
-                        "offset": "0",
-                        "file_size": str(len(file_bytes)),
-                        "Content-Type": "application/octet-stream",
-                    },
-                    raw_body=file_bytes,
-                    timeout=300,
+                container_id = self._upload_via_facebook_rupload(
+                    container_endpoint=container_endpoint,
+                    token=token,
+                    headers=headers,
+                    video_path=video_path,
+                    caption=trimmed_caption,
+                    share_to_feed=share_to_feed,
                 )
-                container_id = candidate_id
             except InstagramAPIError as exc:
-                print(f"[Instagram] Direct rupload failed ({exc}); falling back to temporary HTTPS URL...", flush=True)
+                print(f"[Instagram] Falling back to direct HTTPS video_url staging ({exc})...", flush=True)
 
         if not container_id:
             public_url = (video_url or "").strip() or stage_video_to_temp_https_url(video_path)
@@ -405,7 +467,7 @@ class InstagramClient:
                 "share_to_feed": share_to_feed,
                 "thumb_offset": 100,
             }
-            print("[Instagram] Creating Reels media container...", flush=True)
+            print("[Instagram] Creating Reels media container via video_url...", flush=True)
             container_resp = _http_json(
                 container_endpoint,
                 method="POST",
