@@ -549,13 +549,16 @@ def _render_frame(
         )
 
     else:
-        # VIRAL KINETIC 3–5 WORD CAPTION CHUNKS (CapCut Pro retention pacing!)
+        # HOOK: Always show the COMPLETE emotional hook immediately on Frame 0 (0.5s comprehension -> passes 3s gate!)
+        # BODY/CTA: Break cleanly on natural clauses (5-8 words max) — never awkward mid-phrase cuts like "but calm focus and"
         main_font = fonts["hook"] if scene.kind == "hook" else fonts["kinetic"]
         all_words = scene.text_en.split()
-        chunks = chunk_kinetic_phrases(all_words, max_words=4 if scene.kind != "cta" else 5)
+        if scene.kind == "hook" or len(all_words) <= 9:
+            chunks = [list(all_words)]
+        else:
+            chunks = chunk_kinetic_phrases(all_words, max_words=7)
         speech_dur = max(scene.speech_end_sec - scene.start_sec, 0.25)
 
-        # Allocate exact proportional time window per kinetic phrase chunk
         chunk_weights = [max(sum(len(w) for w in ch), 8) for ch in chunks]
         total_cw = sum(chunk_weights) or 1
         chunk_idx = len(chunks) - 1
@@ -573,10 +576,15 @@ def _render_frame(
 
         active_chunk = chunks[chunk_idx]
         chunk_local_t = max(0.0, local_t - chunk_start_rel)
-        # Snappy 140ms pop-in animation per 3-5 word phrase chunk!
-        pop_in = min(1.0, chunk_local_t / 0.14)
-        pop_alpha = int(text_alpha * pop_in)
-        pop_y = int((1.0 - pop_in) * 22 * scale)
+        # Instant readability on Frame 0 for Hook (no fade-in delay!), crisp 140ms pop for subsequent chunks
+        if scene.kind == "hook" and chunk_idx == 0:
+            pop_in = 1.0
+            pop_alpha = int(255 * fade_out)
+            pop_y = 0
+        else:
+            pop_in = min(1.0, chunk_local_t / 0.14)
+            pop_alpha = int(text_alpha * pop_in)
+            pop_y = int((1.0 - pop_in) * 18 * scale)
 
         if active_chunk:
             active_w_in_chunk = min(len(active_chunk) - 1, int((chunk_local_t / chunk_dur) * len(active_chunk)))
@@ -700,8 +708,8 @@ def render_tiktok_video(
 
     scale = width / 1080.0
     fonts = {
-        "hook": _load_font("sans_bold", max(30, int(74 * scale))),
-        "kinetic": _load_font("sans_bold", max(28, int(68 * scale))),
+        "hook": _load_font("sans_bold", max(26, int(62 * scale))),
+        "kinetic": _load_font("sans_bold", max(26, int(60 * scale))),
         "arabic": _load_font("arabic", max(26, int(58 * scale))),
         "translation": _load_font("serif_italic", max(20, int(38 * scale))),
         "badge": _load_font("sans_bold", max(15, int(28 * scale))),
@@ -709,8 +717,12 @@ def render_tiktok_video(
         "tiny": _load_font("sans_regular", max(12, int(20 * scale))),
     }
 
-    # Try real 9:16 B-roll video clips (local assets/broll or FREE Pexels API); else use 6-scene Ken Burns engine!
-    broll_paths = fetch_pexels_broll_clips(script.theme, count=min(len(scenes), 5), settings=settings)
+    # Respect BROLL_MODE ("cinematic" = always unified 6-scene Ken Burns; "auto"/"video" = real B-roll if available)
+    broll_paths = (
+        []
+        if settings.broll_mode == "cinematic"
+        else fetch_pexels_broll_clips(script.theme, count=min(len(scenes), 5), settings=settings)
+    )
     samplers: list[VideoClipSampler] = []
     procedural_scenes: list[Image.Image] = []
 
@@ -718,7 +730,7 @@ def render_tiktok_video(
         print(f"[Video] Using {len(broll_paths)} real cinematic B-roll video clips!", flush=True)
         for p in broll_paths:
             try:
-                samplers.append(VideoClipSampler(p, width, height, tint_rgb=theme["bg_top"], dim_alpha=122))
+                samplers.append(VideoClipSampler(p, width, height, tint_rgb=theme["bg_top"], dim_alpha=152))
             except Exception:
                 continue
 

@@ -55,6 +55,14 @@ class Settings:
     # Automatically verify Arabic Quran verses live against Quran.com v4 API & block AI hallucinations
     strict_verified: bool = True
 
+    # Viral retention mode: keeps videos in TikTok's 20-28s high-completion sweet spot
+    # and ends directly on the emotional Arabic Dhikr climax (no drop-off outro!)
+    viral_tight_mode: bool = True
+
+    # B-roll mode: "auto" (uses Pixabay/Pexels/local if available, else 6-scene Ken Burns),
+    # "cinematic" (always crisp unified 6-scene Ken Burns aesthetic), or "video" (real B-roll)
+    broll_mode: str = "auto"
+
     # Optional FREE B-Roll Video API keys (Pixabay is instant & free: https://pixabay.com/api/docs/)
     pixabay_api_key: str = ""
     pexels_api_key: str = ""
@@ -98,6 +106,8 @@ class Settings:
             quran_reciter=os.getenv("QURAN_RECITER", "Yasser_Ad-Dussary_128kbps"),
             enable_ambient_rain=os.getenv("ENABLE_AMBIENT_RAIN", "true").lower() in ("1", "true", "yes"),
             strict_verified=os.getenv("STRICT_VERIFIED", "true").lower() in ("1", "true", "yes"),
+            viral_tight_mode=os.getenv("VIRAL_TIGHT_MODE", "true").lower() in ("1", "true", "yes"),
+            broll_mode=os.getenv("BROLL_MODE", "auto").lower(),
             pixabay_api_key=os.getenv("PIXABAY_API_KEY", ""),
             pexels_api_key=os.getenv("PEXELS_API_KEY", ""),
             openai_api_key=os.getenv("OPENAI_API_KEY", ""),

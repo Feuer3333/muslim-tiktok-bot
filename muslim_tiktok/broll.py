@@ -106,11 +106,13 @@ def _fetch_pixabay_clips(
         for hit in data.get("hits", []):
             if len(clips) >= count:
                 break
+            if (hit.get("duration") or 0) < 6:
+                continue
             vid_id = f"pixabay_{hit.get('id')}"
             if vid_id in seen_ids:
                 continue
             videos = hit.get("videos", {})
-            chosen = videos.get("medium") or videos.get("large") or videos.get("small")
+            chosen = videos.get("large") or videos.get("medium") or videos.get("small")
             if not chosen or not chosen.get("url"):
                 continue
             dest = cache_dir / f"{vid_id}.mp4"
