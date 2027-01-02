@@ -215,12 +215,13 @@ class InstagramClient:
                 # Auto-discover linked Instagram Professional Account from user's Facebook Pages
                 pages_url = (
                     f"{self.graph_base}/me/accounts"
-                    f"?fields=id,name,instagram_business_account{{id,username}}"
+                    f"?fields=id,name,instagram_business_account{{id,username}},connected_instagram_account{{id,username}}"
                     f"&access_token={urllib.parse.quote(token)}"
                 )
                 pages_data = _http_json(pages_url)
-                for page in pages_data.get("data", []):
-                    ig_acc = page.get("instagram_business_account")
+                pages = pages_data.get("data", [])
+                for page in pages:
+                    ig_acc = page.get("instagram_business_account") or page.get("connected_instagram_account")
                     if isinstance(ig_acc, dict) and ig_acc.get("id"):
                         return {
                             "id": str(ig_acc["id"]),
@@ -229,9 +230,16 @@ class InstagramClient:
                             "facebook_page_name": page.get("name", ""),
                             "auth_mode": "facebook",
                         }
+                found_names = [str(p.get("name", p.get("id", ""))) for p in pages]
+                detail = (
+                    f"Facebook Pages seen by token: {found_names}"
+                    if found_names
+                    else "Facebook Pages seen by token: NONE (0 pages returned by /me/accounts)"
+                )
                 raise InstagramAPIError(
-                    "No linked Instagram Professional account found on your Facebook Pages! "
-                    "Make sure your Instagram account is switched to Creator/Business AND linked to a Facebook Page."
+                    f"No linked Instagram Professional account found on your Facebook Pages! ({detail}). "
+                    "Link @sakina_deen_content to your Facebook Page under Page Settings -> Linked Accounts -> Instagram, "
+                    "and ensure permissions include pages_show_list, instagram_basic, instagram_content_publish, business_management."
                 )
             url = f"{self.graph_base}/{ig_id}?fields=id,username&access_token={urllib.parse.quote(token)}"
             data = _http_json(url)
