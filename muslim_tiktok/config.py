@@ -40,14 +40,14 @@ class Settings:
     # Always disclose AI-generated content per TikTok policy
     tiktok_is_aigc: bool = True
 
-    # Emotional English narrator (Edge Neural TTS - free, warm & reflective pacing)
+    # Emotional English narrator (Edge Neural TTS - free, warm & natural pacing)
     edge_tts_voice: str = "en-GB-RyanNeural"
-    edge_tts_rate: str = "-10%"
+    edge_tts_rate: str = "-4%"
     edge_tts_pitch: str = "+0Hz"
 
     # Native Arabic narrator for Dhikr/Duas (NEVER reads Arabic with English accent!)
     arabic_tts_voice: str = "ar-SA-HamedNeural"
-    arabic_tts_rate: str = "-12%"
+    arabic_tts_rate: str = "-10%"
 
     # Authentic Quran Qari recitation from EveryAyah.com (e.g. Yasser_Ad-Dussary_128kbps, Alafasy_128kbps)
     quran_reciter: str = "Yasser_Ad-Dussary_128kbps"
@@ -55,9 +55,13 @@ class Settings:
     # Automatically verify Arabic Quran verses live against Quran.com v4 API & block AI hallucinations
     strict_verified: bool = True
 
-    # Viral retention mode: keeps videos in TikTok's 20-28s high-completion sweet spot
+    # Viral retention mode: keeps videos in TikTok's 15-21s high-completion sweet spot
     # and ends directly on the emotional Arabic Dhikr climax (no drop-off outro!)
     viral_tight_mode: bool = True
+
+    # Quran-First mode: start audio at 0:00.0 with real Qari recitation while showing the English hook
+    # above the Arabic verse card (proven 0:01 retention booster on Muslim TikTok!)
+    open_with_quran: bool = False
 
     # B-roll mode: "auto" (uses Pixabay/Pexels/local if available, else 6-scene Ken Burns),
     # "cinematic" (always crisp unified 6-scene Ken Burns aesthetic), or "video" (real B-roll)
@@ -99,14 +103,15 @@ class Settings:
             tiktok_privacy_level=os.getenv("TIKTOK_PRIVACY_LEVEL", "SELF_ONLY"),
             tiktok_is_aigc=os.getenv("TIKTOK_IS_AIGC", "true").lower() in ("1", "true", "yes"),
             edge_tts_voice=os.getenv("EDGE_TTS_VOICE", "en-GB-RyanNeural"),
-            edge_tts_rate=os.getenv("EDGE_TTS_RATE", "-10%"),
+            edge_tts_rate=os.getenv("EDGE_TTS_RATE", "-4%"),
             edge_tts_pitch=os.getenv("EDGE_TTS_PITCH", "+0Hz"),
             arabic_tts_voice=os.getenv("ARABIC_TTS_VOICE", "ar-SA-HamedNeural"),
-            arabic_tts_rate=os.getenv("ARABIC_TTS_RATE", "-12%"),
+            arabic_tts_rate=os.getenv("ARABIC_TTS_RATE", "-10%"),
             quran_reciter=os.getenv("QURAN_RECITER", "Yasser_Ad-Dussary_128kbps"),
             enable_ambient_rain=os.getenv("ENABLE_AMBIENT_RAIN", "true").lower() in ("1", "true", "yes"),
             strict_verified=os.getenv("STRICT_VERIFIED", "true").lower() in ("1", "true", "yes"),
             viral_tight_mode=os.getenv("VIRAL_TIGHT_MODE", "true").lower() in ("1", "true", "yes"),
+            open_with_quran=os.getenv("OPEN_WITH_QURAN", "false").lower() in ("1", "true", "yes"),
             broll_mode=os.getenv("BROLL_MODE", "auto").lower(),
             pixabay_api_key=os.getenv("PIXABAY_API_KEY", ""),
             pexels_api_key=os.getenv("PEXELS_API_KEY", ""),

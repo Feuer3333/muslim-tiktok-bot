@@ -101,6 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--no-ai", action="store_true", help="Use curated verified script directly without OpenAI/Gemini.")
     gen.add_argument("--verify-quran", action="store_true", help="Cross-check verse text live via Quran.com API.")
     gen.add_argument("--audio-file", type=Path, default=None, help="Optional custom voiceover/nasheed audio file.")
+    gen.add_argument("--quran-first", action="store_true", help="Start at 0:00 with real Qari recitation + English hook on screen.")
 
     for auth_cmd in ("auth", "auth-server"):
         auth = sub.add_parser(auth_cmd, help="Connect your TikTok account via OAuth 2.0.")
@@ -122,6 +123,7 @@ def build_parser() -> argparse.ArgumentParser:
     daily.add_argument("--no-ai", action="store_true", help="Skip external LLM variation.")
     daily.add_argument("--verify-quran", action="store_true", help="Cross-check verse via Quran.com API.")
     daily.add_argument("--audio-file", type=Path, default=None, help="Optional custom audio file.")
+    daily.add_argument("--quran-first", action="store_true", help="Start at 0:00 with real Qari recitation + English hook on screen.")
     daily.add_argument("--mode", choices=("draft", "direct"), default=None, help="Override TIKTOK_POST_MODE.")
     daily.add_argument("--privacy", default=None, help="Override TIKTOK_PRIVACY_LEVEL.")
     daily.add_argument("--dry-run", action="store_true", help="Generate real video, simulate TikTok API call.")
@@ -129,10 +131,27 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _print_copy_paste_caption(meta: dict[str, Any]) -> None:
+    """Print a ready-to-paste viral TikTok caption with comment trigger for Draft uploads."""
+    sc = meta.get("script", {})
+    caption = str(sc.get("caption", "")).strip()
+    hashtags = " ".join(sc.get("hashtags", [])[:5])
+    verse_ref = str(sc.get("verse_ref", "")).strip()
+    suggested = f"{caption} Type 'Ameen' if this reached you at the right time. ({verse_ref})\n{hashtags}"
+    print("\n" + "=" * 66)
+    print("COPY-PASTE TIKTOK CAPTION (for Draft posting & more comments):")
+    print("-" * 66)
+    print(suggested)
+    print("=" * 66 + "\n", flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     settings = Settings.from_env()
+
+    if getattr(args, "quran_first", False):
+        settings.open_with_quran = True
 
     if args.command == "list-topics":
         for i, topic in enumerate(CURATED_TOPICS, start=1):
@@ -162,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
             custom_audio=args.audio_file,
         )
         print(json.dumps(meta, indent=2, ensure_ascii=False))
+        _print_copy_paste_caption(meta)
         return 0
 
     if args.command == "upload":
@@ -195,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.dry_run:
             mark_topic_used(settings.state_dir, meta["script"]["topic_id"])
         print(json.dumps({"generated": meta, "tiktok_upload": upload_res}, indent=2, ensure_ascii=False))
+        _print_copy_paste_caption(meta)
         return 0
 
     return 1

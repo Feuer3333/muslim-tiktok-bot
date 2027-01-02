@@ -433,7 +433,8 @@ def _mix_soft_night_rain(master_pcm: array, quran_windows: list[tuple[int, int]]
     state1 = 0.0
     state2 = 0.0
     alpha = 0.06
-    fade = min(int(MASTER_SAMPLE_RATE * 1.2), n // 5)
+    fade_in = min(int(MASTER_SAMPLE_RATE * 0.15), n // 8)
+    fade_out = min(int(MASTER_SAMPLE_RATE * 0.8), n // 5)
 
     out = array("h", [0]) * n
     for i in range(n):
@@ -450,10 +451,10 @@ def _mix_soft_night_rain(master_pcm: array, quran_windows: list[tuple[int, int]]
                 break
 
         env = 1.0
-        if i < fade:
-            env = i / float(max(fade, 1))
-        elif i > n - fade:
-            env = (n - i) / float(max(fade, 1))
+        if i < fade_in:
+            env = i / float(max(fade_in, 1))
+        elif i > n - fade_out:
+            env = (n - i) / float(max(fade_out, 1))
 
         rain_sample = int(state2 * rain_gain * swell * env)
         mixed = master_pcm[i] + rain_sample
@@ -498,10 +499,8 @@ def build_audio_track_for_script(
     clips_dir = out_path.parent / "voice_clips"
     clips_dir.mkdir(parents=True, exist_ok=True)
 
+    # Zero dead silence at 0:00.00! Immediate audio hook stops 0:01 TikTok swipes.
     master = array("h")
-    # 0.25s calm intro breath before hook starts
-    lead_in_samples = int(MASTER_SAMPLE_RATE * 0.25)
-    master.extend(array("h", [0]) * lead_in_samples)
 
     timings: list[BeatTiming] = []
     quran_windows: list[tuple[int, int]] = []
@@ -513,6 +512,9 @@ def build_audio_track_for_script(
         start_sec = start_sample / float(MASTER_SAMPLE_RATE)
 
         pcm, provider = _synthesize_beat_pcm(beat, idx, clips_dir, settings)
+        if idx == 0:
+            # Trim Beat 0 leading silence tightly (10ms) so audio hits instantaneously on Frame 0
+            pcm = _trim_silence(pcm, threshold=220, pad_samples=480)
         if provider not in providers_used:
             providers_used.append(provider)
         print(

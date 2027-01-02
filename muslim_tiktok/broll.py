@@ -25,35 +25,35 @@ from PIL import Image, ImageDraw
 
 from .config import Settings
 
-# Curated, peaceful, halal aesthetic B-roll search queries per theme
+# Curated, peaceful, dark-luxury halal aesthetic B-roll search queries per theme
 THEME_BROLL_QUERIES: dict[str, tuple[str, ...]] = {
     "emerald": (
-        "rain window night aesthetic",
-        "misty forest dark mountains",
-        "islamic mosque architecture",
-        "calm ocean waves night",
-        "starry night sky clouds",
+        "rain window night",
+        "dark forest mist",
+        "mosque night lights",
+        "ocean night moonlight",
+        "night sky stars",
     ),
     "midnight": (
-        "night sky stars clouds",
-        "rain drops dark glass",
+        "night sky stars",
+        "rain drops dark",
         "moonlight ocean water",
         "mosque night lights",
-        "dark misty mountains",
+        "dark clouds night",
     ),
     "gold": (
-        "golden sunrise clouds rays",
-        "desert dunes golden hour",
-        "islamic lantern mosque light",
-        "sunlight through trees morning",
-        "calm ocean sunset gold",
+        "lantern dark night",
+        "mosque silhouette sunset",
+        "candle light dark",
+        "desert night stars",
+        "twilight clouds dark",
     ),
     "dawn": (
-        "sunrise mountains mist morning",
-        "pink dawn sky clouds",
-        "peaceful mosque sunrise",
-        "calm lake morning mist",
-        "sunbeams clouds sky",
+        "twilight sky dark",
+        "mosque night lights",
+        "rain window night",
+        "calm lake twilight",
+        "dark clouds sunset",
     ),
 }
 
@@ -197,12 +197,13 @@ def fetch_pexels_broll_clips(
 class VideoClipSampler:
     """Efficient sequential frame sampler that center-crops and cinema-grades real B-roll MP4 clips."""
 
-    def __init__(self, mp4_path: Path, width: int, height: int, tint_rgb: tuple[int, int, int], dim_alpha: int = 118):
+    def __init__(self, mp4_path: Path, width: int, height: int, tint_rgb: tuple[int, int, int], dim_alpha: int = 152):
         self.mp4_path = mp4_path
         self.width = width
         self.height = height
         self.tint_rgb = tint_rgb
         self.dim_alpha = dim_alpha
+        self._effective_dim_alpha: int | None = None
         self._container = av.open(str(mp4_path))
         self._stream = self._container.streams.video[0]
         self._stream.thread_type = "AUTO"
@@ -234,8 +235,19 @@ class VideoClipSampler:
         top = max(0, (new_h - self.height) // 2)
         img = img.crop((left, top, left + self.width, top + self.height))
 
-        # Apply moody cinema color grade & 45% darkening veil so white/gold typography pops cleanly
-        veil = Image.new("RGBA", (self.width, self.height), (*self.tint_rgb, self.dim_alpha))
+        # Auto-calibrate darkening veil on first frame: bright daytime shots get a deeper veil
+        # so white/gold typography ALWAYS pops with luxury contrast on Frame 0!
+        if self._effective_dim_alpha is None:
+            thumb = img.resize((16, 16), Image.Resampling.BILINEAR).convert("L")
+            avg_luma = sum(thumb.getdata()) / 256.0
+            if avg_luma > 135:
+                self._effective_dim_alpha = min(214, self.dim_alpha + 56)
+            elif avg_luma > 95:
+                self._effective_dim_alpha = min(195, self.dim_alpha + 34)
+            else:
+                self._effective_dim_alpha = self.dim_alpha
+
+        veil = Image.new("RGBA", (self.width, self.height), (*self.tint_rgb, self._effective_dim_alpha))
         graded = Image.alpha_composite(img.convert("RGBA"), veil).convert("RGB")
         self._last_frame = graded
         return graded

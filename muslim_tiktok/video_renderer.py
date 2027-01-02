@@ -426,9 +426,10 @@ def _render_frame(
     )
 
     # 4. Smooth cinematic scene cross-fade (280ms in, 200ms out)
-    # Hook starts at 100% opacity on Frame 0 so TikTok scrollers & cover frames see crisp text + gold highlight immediately.
+    # The opening scene (t=0) starts at 100% opacity on Frame 0 so TikTok scrollers & covers never look blank/faded!
     local_t = max(0.0, t - scene.start_sec)
-    fade_in = 1.0 if scene.kind == "hook" else min(1.0, local_t / 0.28)
+    is_opening_scene = scene.kind == "hook" or scene.start_sec <= 0.01
+    fade_in = 1.0 if is_opening_scene else min(1.0, local_t / 0.28)
     fade_out = min(1.0, max(0.0, (scene.end_sec - t) / 0.20))
     alpha_f = max(0.0, min(1.0, min(fade_in, fade_out)))
     text_alpha = int(255 * alpha_f)
@@ -472,7 +473,10 @@ def _render_frame(
         inner_h = ar_block_h + divider_gap + tr_block_h + wave_gap
 
         card_pad_y = int(height * 0.038)
-        content_top = int(height * 0.455) - inner_h // 2 + drift_y
+        # Shift card slightly lower when an opening Quran-first hook sits above it
+        has_long_hook_above = bool(scene.sublabel and len(scene.sublabel) > 36)
+        card_center_y = int(height * (0.525 if has_long_hook_above else 0.455))
+        content_top = card_center_y - inner_h // 2 + drift_y
         card_x0 = int(width * 0.075)
         card_x1 = width - card_x0
         card_y0 = content_top - card_pad_y
@@ -481,23 +485,47 @@ def _render_frame(
         draw.rounded_rectangle(
             [card_x0, card_y0, card_x1, card_y1],
             radius=int(36 * scale),
-            fill=(card_bg[0], card_bg[1], card_bg[2], int(218 * alpha_f)),
-            outline=(accent[0], accent[1], accent[2], int(185 * alpha_f)),
+            fill=(card_bg[0], card_bg[1], card_bg[2], int(222 * alpha_f)),
+            outline=(accent[0], accent[1], accent[2], int(190 * alpha_f)),
             width=max(2, int(3 * scale)),
         )
 
         if scene.sublabel:
-            sb = draw.textbbox((0, 0), scene.sublabel, font=fonts["small"])
-            sw = sb[2] - sb[0]
-            _draw_stroked_text(
-                draw,
-                (cx - sw // 2, card_y0 - int(height * 0.035)),
-                scene.sublabel,
-                font=fonts["small"],
-                fill=(accent_bright[0], accent_bright[1], accent_bright[2], int(225 * alpha_f)),
-                stroke_alpha=int(150 * alpha_f),
-                stroke_px=2,
-            )
+            if has_long_hook_above:
+                # Bold multi-line scroll-stopper hook above the Quran card (Quran-First mode!)
+                hook_font = fonts["translation"]
+                hook_words = scene.sublabel.split()
+                hook_lines = _wrap_words(hook_words, hook_font, int(width * 0.84), draw)
+                hb_sample = draw.textbbox((0, 0), "Ag", font=hook_font)
+                hook_lh = int((hb_sample[3] - hb_sample[1]) * 1.32)
+                hook_total_h = len(hook_lines) * hook_lh
+                y_hk = max(pill_y + int(height * 0.042), card_y0 - hook_total_h - int(height * 0.026))
+                for hk_line in hook_lines:
+                    line_str = " ".join(w for _, w in hk_line)
+                    bb = draw.textbbox((0, 0), line_str, font=hook_font)
+                    lw = bb[2] - bb[0]
+                    _draw_stroked_text(
+                        draw,
+                        (cx - lw // 2, y_hk),
+                        line_str,
+                        font=hook_font,
+                        fill=(255, 255, 255, text_alpha),
+                        stroke_alpha=int(215 * alpha_f),
+                        stroke_px=max(2, int(3 * scale)),
+                    )
+                    y_hk += hook_lh
+            else:
+                sb = draw.textbbox((0, 0), scene.sublabel, font=fonts["small"])
+                sw = sb[2] - sb[0]
+                _draw_stroked_text(
+                    draw,
+                    (cx - sw // 2, card_y0 - int(height * 0.035)),
+                    scene.sublabel,
+                    font=fonts["small"],
+                    fill=(accent_bright[0], accent_bright[1], accent_bright[2], int(235 * alpha_f)),
+                    stroke_alpha=int(160 * alpha_f),
+                    stroke_px=2,
+                )
 
         y_cur = content_top
         for ar_line in ar_lines:

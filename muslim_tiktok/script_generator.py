@@ -257,38 +257,56 @@ def build_beats(
     dhikr_translation: str,
     cta: str,
     tight_mode: bool = True,
+    open_with_quran: bool = False,
 ) -> list[ScriptBeat]:
     """Assemble high-retention emotional beat sequence with strict English / Qari / Arabic voice routing.
 
-    In `tight_mode=True` (default, 20-28s TikTok viral sweet spot):
-      - Keeps only the 2 sharpest emotional reflection lines after the Qari drop
+    In `tight_mode=True` (default, 15-20s TikTok breakout sweet spot):
+      - Keeps 1 razor-sharp emotional reflection line after the Qari drop (cuts 39s -> ~17s!)
       - Ends directly on the native Arabic Dhikr climax with an on-screen Save/Ameen cue
-        (prevents viewers swiping away during a 5-second spoken CTA outro -> boosts completion rate!)
+    In `open_with_quran=True` (`--quran-first`):
+      - Opens IMMEDIATELY at 0:00.0 with real Qari recitation while showing the English scroll-stopper
+        hook right above the Arabic Quran verse card (stops 0:01 AI-voice swipe-aways!)
     """
-    beats: list[ScriptBeat] = [
-        ScriptBeat(
-            kind="hook",
-            lang="en",
-            display_en=hook,
-            spoken_text=hook,
-            label=f"{category.upper()}  •  {episode}",
-            sublabel="STAY FOR THE RECITATION",
-            pause_after_sec=0.35,  # Crisp emotional breath before Qari drops
-        ),
-        ScriptBeat(
-            kind="quran",
-            lang="quran",
-            display_en=f"“{verse_text}”",
-            display_ar=verse_arabic,
-            spoken_text=verse_arabic,
-            label=verse_ref,
-            sublabel="LISTEN WITH YOUR HEART",
-            pause_after_sec=0.40,
-            quran_ayahs=list(quran_ayahs),
-        ),
-    ]
+    if open_with_quran:
+        beats: list[ScriptBeat] = [
+            ScriptBeat(
+                kind="quran",
+                lang="quran",
+                display_en=f"“{verse_text}”",
+                display_ar=verse_arabic,
+                spoken_text=verse_arabic,
+                label=verse_ref,
+                sublabel=hook,
+                pause_after_sec=0.25,
+                quran_ayahs=list(quran_ayahs),
+            ),
+        ]
+    else:
+        beats = [
+            ScriptBeat(
+                kind="hook",
+                lang="en",
+                display_en=hook,
+                spoken_text=hook,
+                label=f"{category.upper()}  •  {episode}",
+                sublabel="STAY FOR THE RECITATION",
+                pause_after_sec=0.22,
+            ),
+            ScriptBeat(
+                kind="quran",
+                lang="quran",
+                display_en=f"“{verse_text}”",
+                display_ar=verse_arabic,
+                spoken_text=verse_arabic,
+                label=verse_ref,
+                sublabel="LISTEN WITH YOUR HEART",
+                pause_after_sec=0.25,
+                quran_ayahs=list(quran_ayahs),
+            ),
+        ]
 
-    selected_body = body_segments[:2] if tight_mode else body_segments
+    selected_body = body_segments[:1] if tight_mode else body_segments
     for seg in selected_body:
         beats.append(
             ScriptBeat(
@@ -297,7 +315,7 @@ def build_beats(
                 display_en=seg,
                 spoken_text=seg,
                 label=f"{category.upper()}  •  {episode}",
-                pause_after_sec=0.20,
+                pause_after_sec=0.18,
             )
         )
 
@@ -309,7 +327,7 @@ def build_beats(
                 display_en=dhikr_intro_en,
                 spoken_text=dhikr_intro_en,
                 label="PAUSE & REMEMBER",
-                pause_after_sec=0.24,
+                pause_after_sec=0.22,
             )
         )
 
@@ -323,7 +341,7 @@ def build_beats(
                 spoken_text=dhikr_arabic,
                 label="SAY IT WITH YOUR HEART",
                 sublabel="SAVE THIS • TYPE AMEEN",
-                pause_after_sec=0.55 if tight_mode else 0.40,
+                pause_after_sec=0.35 if tight_mode else 0.40,
             )
         )
 
@@ -335,7 +353,7 @@ def build_beats(
                 display_en=cta,
                 spoken_text=cta,
                 label="SAVE & SHARE THE KHAYR",
-                pause_after_sec=0.30,
+                pause_after_sec=0.28,
             )
         )
     return beats
@@ -387,6 +405,7 @@ def generate_script(
         dhikr_translation=topic.dhikr_translation,
         cta=cta,
         tight_mode=settings.viral_tight_mode,
+        open_with_quran=settings.open_with_quran,
     )
 
     script = VideoScript(
