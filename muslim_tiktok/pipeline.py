@@ -211,6 +211,7 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--verify-quran", action="store_true", help="Cross-check verse text live via Quran.com API.")
     gen.add_argument("--audio-file", type=Path, default=None, help="Optional custom voiceover/nasheed audio file.")
     gen.add_argument("--quran-first", action="store_true", help="Start at 0:00 with real Qari recitation + English hook on screen.")
+    gen.add_argument("--pure-qari", action="store_true", help="100% real Qari recitation + rain (ZERO AI TTS voice!) with bold English editorial slides.")
 
     for auth_cmd in ("auth", "auth-server"):
         auth = sub.add_parser(auth_cmd, help="Connect your TikTok account via OAuth 2.0.")
@@ -243,6 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
     daily.add_argument("--verify-quran", action="store_true", help="Cross-check verse via Quran.com API.")
     daily.add_argument("--audio-file", type=Path, default=None, help="Optional custom audio file.")
     daily.add_argument("--quran-first", action="store_true", help="Start at 0:00 with real Qari recitation + English hook on screen.")
+    daily.add_argument("--pure-qari", action="store_true", help="100% real Qari recitation + rain (ZERO AI TTS voice!) with bold English editorial slides.")
     daily.add_argument(
         "--platform",
         choices=("tiktok", "instagram", "both"),
@@ -274,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if getattr(args, "quran_first", False):
         settings.open_with_quran = True
+    if getattr(args, "pure_qari", False):
+        settings.pure_qari_mode = True
 
     if args.command == "list-topics":
         for i, topic in enumerate(CURATED_TOPICS, start=1):

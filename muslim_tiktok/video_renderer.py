@@ -369,6 +369,7 @@ def _render_frame(
     fonts: dict[str, ImageFont.FreeTypeFont | ImageFont.ImageFont],
     brand_handle: str,
     using_real_broll: bool = False,
+    pure_qari: bool = False,
 ) -> Image.Image:
     width, height = frame_bg.size
     scale = width / 1080.0
@@ -579,11 +580,11 @@ def _render_frame(
         )
 
     else:
-        # HOOK: Always show the COMPLETE emotional hook immediately on Frame 0 (0.5s comprehension -> passes 3s gate!)
-        # BODY/CTA: Break cleanly on natural clauses (5-8 words max) — never awkward mid-phrase cuts like "but calm focus and"
+        # HOOK & PURE-QARI: Show the COMPLETE sentence cleanly (zero fragmented cuts!).
+        # Normal TTS BODY/CTA: Break cleanly on natural clauses (5-8 words max) synced to narrator.
         main_font = fonts["hook"] if scene.kind == "hook" else fonts["kinetic"]
         all_words = scene.text_en.split()
-        if scene.kind == "hook" or len(all_words) <= 9:
+        if pure_qari or scene.kind == "hook" or len(all_words) <= 9:
             chunks = [list(all_words)]
         else:
             chunks = chunk_kinetic_phrases(all_words, max_words=7)
@@ -616,7 +617,7 @@ def _render_frame(
             pop_alpha = int(text_alpha * pop_in)
             pop_y = int((1.0 - pop_in) * 18 * scale)
 
-        if active_chunk:
+        if active_chunk and not pure_qari:
             active_w_in_chunk = min(len(active_chunk) - 1, int((chunk_local_t / chunk_dur) * len(active_chunk)))
         else:
             active_w_in_chunk = -1
@@ -651,7 +652,7 @@ def _render_frame(
             y_cur = block_top + line_idx * line_h
 
             for (w_idx, word), ww in zip(line_words, word_widths):
-                is_active = is_speaking and w_idx == active_w_in_chunk
+                is_active = (not pure_qari) and is_speaking and w_idx == active_w_in_chunk
                 if is_active:
                     pad_wx = int(width * 0.011)
                     pad_wy = int(height * 0.005)
@@ -667,19 +668,33 @@ def _render_frame(
                     )
                     draw.text((x_cur, y_cur), word, font=main_font, fill=(10, 18, 18, pop_alpha))
                 else:
+                    # In Pure-Qari mode, highlight Allah / YOUR / Lord in warm gold for editorial polish
+                    clean_w = word.strip(".,!?;:\"'").lower()
+                    is_gold_emphasis = pure_qari and clean_w in ("allah", "allah's", "your", "lord", "creator", "mercy", "ease", "peace")
+                    fill_rgb = accent_bright if is_gold_emphasis else text_col
                     _draw_stroked_text(
                         draw,
                         (x_cur, y_cur),
                         word,
                         font=main_font,
-                        fill=(text_col[0], text_col[1], text_col[2], pop_alpha),
-                        stroke_alpha=int(185 * pop_in * alpha_f),
+                        fill=(fill_rgb[0], fill_rgb[1], fill_rgb[2], pop_alpha),
+                        stroke_alpha=int(195 * pop_in * alpha_f),
                         stroke_px=max(2, int(3 * scale)),
                     )
                 x_cur += ww + space_w
 
-        # Show subtle hook sublabel at bottom of phrase during Hook beat
-        if scene.kind == "hook" and scene.sublabel:
+        # In Pure-Qari mode, show live golden audio waveform under English slides so viewers feel the Qari recitation
+        if pure_qari:
+            _draw_audio_wave(
+                draw,
+                cx=cx,
+                y=block_top + total_text_h + int(height * 0.048),
+                t=t,
+                active=True,
+                color_rgba=(accent[0], accent[1], accent[2], int(220 * alpha_f)),
+                scale=scale,
+            )
+        elif scene.kind == "hook" and scene.sublabel:
             sb = draw.textbbox((0, 0), scene.sublabel, font=fonts["small"])
             _draw_stroked_text(
                 draw,
@@ -705,7 +720,11 @@ def _render_frame(
         stroke_px=2,
     )
 
-    ai_note = "AI-assisted reminder • Verified Quran.com recitation"
+    ai_note = (
+        "Verified Quran.com recitation"
+        if pure_qari
+        else "AI-assisted reminder • Verified Quran.com recitation"
+    )
     ai_bb = draw.textbbox((0, 0), ai_note, font=fonts["tiny"])
     _draw_stroked_text(
         draw,
@@ -845,6 +864,7 @@ def render_tiktok_video(
                     fonts=fonts,
                     brand_handle=settings.brand_handle,
                     using_real_broll=using_real_broll,
+                    pure_qari=audio_asset.provider.startswith("pure_qari:"),
                 )
                 av_frame = av.VideoFrame.from_image(pil_img)
                 for packet in video_stream.encode(av_frame):

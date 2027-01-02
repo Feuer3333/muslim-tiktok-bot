@@ -62,6 +62,10 @@ class Settings:
     # Quran-First mode (optional A/B test via --quran-first): opens at 0:00 with real Qari recitation
     open_with_quran: bool = False
 
+    # Pure-Qari viral mode (--pure-qari / PURE_QARI_MODE=true):
+    # 100% continuous real Qari recitation + rain (ZERO AI TTS voice!) with bold English editorial slides
+    pure_qari_mode: bool = False
+
     # B-roll mode: "auto" (uses Pixabay/Pexels/local if available, else 6-scene Ken Burns),
     # "cinematic" (always crisp unified 6-scene Ken Burns aesthetic), or "video" (real B-roll)
     broll_mode: str = "auto"
@@ -118,6 +122,7 @@ class Settings:
             strict_verified=os.getenv("STRICT_VERIFIED", "true").lower() in ("1", "true", "yes"),
             viral_tight_mode=os.getenv("VIRAL_TIGHT_MODE", "true").lower() in ("1", "true", "yes"),
             open_with_quran=os.getenv("OPEN_WITH_QURAN", "false").lower() in ("1", "true", "yes"),
+            pure_qari_mode=os.getenv("PURE_QARI_MODE", "false").lower() in ("1", "true", "yes"),
             broll_mode=os.getenv("BROLL_MODE", "auto").lower(),
             instagram_access_token=os.getenv("INSTAGRAM_ACCESS_TOKEN", ""),
             instagram_user_id=os.getenv("INSTAGRAM_USER_ID", ""),

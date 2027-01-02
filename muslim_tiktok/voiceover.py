@@ -479,6 +479,91 @@ def generate_calm_rain_ambient_wav(out_path: Path, duration_sec: float = 24.0) -
     return AudioAsset(path=out_path, duration_sec=duration_sec, provider="ambient_fallback")
 
 
+# Continuous real Quranic passages for --pure-qari mode (16-29s of uninterrupted emotional Qari recitation)
+PURE_QARI_PASSAGES: dict[str, list[tuple[int, int]]] = {
+    "anxiety_ease_94_5": [(94, 1), (94, 2), (94, 3), (94, 4), (94, 5), (94, 6), (94, 7), (94, 8)],
+    "exams_and_tasks_20_25": [(20, 25), (20, 26), (20, 27), (20, 28)],
+    "remembering_allah_2_152": [(2, 152), (2, 153)],
+    "fajr_discipline_29_69": [(29, 69)],
+    "parents_barakah_17_24": [(17, 23), (17, 24)],
+    "feeling_behind_93_3": [(93, 1), (93, 2), (93, 3), (93, 4), (93, 5)],
+    "trust_when_lost_65_3": [(65, 3)],
+    "returning_to_allah_39_53": [(39, 53)],
+    "digital_peace_13_28": [(13, 28), (13, 29)],
+    "gratitude_multiplier_14_7": [(14, 7)],
+    "kind_speech_17_53": [(17, 53)],
+    "dua_not_wasted_40_60": [(2, 186)],
+}
+
+
+def _build_pure_qari_audio_track(
+    script: VideoScript,
+    out_path: Path,
+    settings: Settings,
+) -> AudioAsset:
+    """Build a 100% authentic Qari-only soundtrack (ZERO AI TTS voice!) with evenly paced visual beat timings."""
+    passages = PURE_QARI_PASSAGES.get(script.topic_id) or list(script.quran_ayahs)
+    print(
+        f"[Audio] Pure-Qari Mode (ZERO AI voice): fetching real recitation for {len(passages)} ayah(s)...",
+        flush=True,
+    )
+    qari_pcm, qari_provider = _synthesize_quran_qari_pcm(passages, settings)
+    if qari_pcm is None:
+        # Offline fallback: calm rain bed for 20s
+        qari_pcm = array("h", [0]) * int(20.0 * MASTER_SAMPLE_RATE)
+        qari_provider = "ambient_fallback"
+    else:
+        # Trim leading silence tightly so Qari recitation hits at 0:00.00!
+        qari_pcm = _trim_silence(qari_pcm, threshold=220, pad_samples=480)
+        # Soft 0.7s rain resonance tail at the end
+        qari_pcm.extend(array("h", [0]) * int(0.7 * MASTER_SAMPLE_RATE))
+
+    total_samples = len(qari_pcm)
+    if settings.enable_ambient_rain:
+        qari_pcm = _mix_soft_night_rain(qari_pcm, quran_windows=[(0, total_samples)])
+
+    _write_wav_48k_mono(qari_pcm, out_path)
+    total_duration = total_samples / float(MASTER_SAMPLE_RATE)
+
+    # Distribute visual beats gracefully across the continuous Qari recitation
+    weights: list[float] = []
+    for b in script.beats:
+        if b.kind == "hook":
+            weights.append(1.15)
+        elif b.kind == "quran":
+            weights.append(2.20)
+        elif b.kind == "arabic_dhikr":
+            weights.append(1.25)
+        else:
+            weights.append(1.05)
+
+    total_w = sum(weights) or 1.0
+    timings: list[BeatTiming] = []
+    cursor = 0.0
+    provider_label = f"pure_qari:{qari_provider.replace('qari:', '')}"
+    for idx, (beat, w) in enumerate(zip(script.beats, weights)):
+        seg_dur = (w / total_w) * total_duration
+        end_sec = total_duration if idx == len(script.beats) - 1 else cursor + seg_dur
+        timings.append(
+            BeatTiming(
+                beat=beat,
+                start_sec=cursor,
+                speech_end_sec=end_sec,
+                end_sec=end_sec,
+                provider=provider_label,
+            )
+        )
+        cursor = end_sec
+
+    print(f"[Audio] Pure-Qari Ready ({total_duration:.1f}s) | Voice: {provider_label}", flush=True)
+    return AudioAsset(
+        path=out_path,
+        duration_sec=total_duration,
+        provider=provider_label,
+        beat_timings=timings,
+    )
+
+
 def build_audio_track_for_script(
     script: VideoScript,
     out_path: Path,
@@ -495,6 +580,9 @@ def build_audio_track_for_script(
             provider="custom",
             beat_timings=[],
         )
+
+    if settings.pure_qari_mode:
+        return _build_pure_qari_audio_track(script=script, out_path=out_path, settings=settings)
 
     clips_dir = out_path.parent / "voice_clips"
     clips_dir.mkdir(parents=True, exist_ok=True)

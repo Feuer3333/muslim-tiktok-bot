@@ -294,6 +294,25 @@ class TestMuslimTikTokPipeline(unittest.TestCase):
                 self.assertEqual(live["container_id"], "container_999")
                 self.assertEqual(live["media_id"], "media_777")
 
+    def test_pure_qari_mode_uses_zero_tts_and_renders_valid_mp4(self) -> None:
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            settings = Settings(
+                output_dir=tmp_path / "output",
+                state_dir=tmp_path / "state",
+                video_width=360,
+                video_height=640,
+                video_fps=8,
+                pure_qari_mode=True,
+                broll_mode="cinematic",
+            )
+            meta = generate_video_bundle(settings, topic_id="feeling_behind_93_3", use_ai=False)
+            self.assertTrue(meta["audio_provider"].startswith("pure_qari:"))
+            self.assertGreater(meta["duration_sec"], 10.0)
+            mp4 = Path(meta["video_path"])
+            self.assertTrue(mp4.is_file())
+            self.assertGreater(mp4.stat().st_size, 20_000)
+
 
 if __name__ == "__main__":
     unittest.main()
