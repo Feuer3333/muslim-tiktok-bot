@@ -186,7 +186,15 @@ class InstagramClient:
 
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.auth_mode = (settings.instagram_auth_mode or "instagram").lower()
+        token = settings.instagram_access_token.strip()
+        mode = (settings.instagram_auth_mode or "auto").lower()
+        if mode in ("auto", "instagram") and token.startswith("EAA"):
+            # Facebook Login tokens always start with EAA -> auto-route to graph.facebook.com + rupload!
+            self.auth_mode = "facebook"
+        elif mode == "auto":
+            self.auth_mode = "instagram"
+        else:
+            self.auth_mode = mode
         self.graph_base = FACEBOOK_GRAPH_BASE if self.auth_mode == "facebook" else INSTAGRAM_GRAPH_BASE
 
     def _require_token(self) -> str:
@@ -194,7 +202,7 @@ class InstagramClient:
         if not token:
             raise InstagramAPIError(
                 "Missing INSTAGRAM_ACCESS_TOKEN in .env! "
-                "Generate your 60-day token in Meta for Developers -> Instagram -> API setup with Instagram login."
+                "Generate a token in Meta for Developers (Graph API Explorer or Instagram API setup)."
             )
         return token
 
@@ -204,9 +212,31 @@ class InstagramClient:
         if self.auth_mode == "facebook":
             ig_id = self.settings.instagram_user_id.strip()
             if not ig_id:
-                raise InstagramAPIError("INSTAGRAM_USER_ID is required when INSTAGRAM_AUTH_MODE=facebook.")
-            url = f"{self.graph_base}/{ig_id}?fields=id,username,account_type&access_token={urllib.parse.quote(token)}"
-            return _http_json(url)
+                # Auto-discover linked Instagram Professional Account from user's Facebook Pages
+                pages_url = (
+                    f"{self.graph_base}/me/accounts"
+                    f"?fields=id,name,instagram_business_account{{id,username}}"
+                    f"&access_token={urllib.parse.quote(token)}"
+                )
+                pages_data = _http_json(pages_url)
+                for page in pages_data.get("data", []):
+                    ig_acc = page.get("instagram_business_account")
+                    if isinstance(ig_acc, dict) and ig_acc.get("id"):
+                        return {
+                            "id": str(ig_acc["id"]),
+                            "username": ig_acc.get("username", ""),
+                            "facebook_page_id": str(page.get("id", "")),
+                            "facebook_page_name": page.get("name", ""),
+                            "auth_mode": "facebook",
+                        }
+                raise InstagramAPIError(
+                    "No linked Instagram Professional account found on your Facebook Pages! "
+                    "Make sure your Instagram account is switched to Creator/Business AND linked to a Facebook Page."
+                )
+            url = f"{self.graph_base}/{ig_id}?fields=id,username&access_token={urllib.parse.quote(token)}"
+            data = _http_json(url)
+            data["auth_mode"] = "facebook"
+            return data
 
         url = f"{self.graph_base}/me?fields=user_id,id,username,account_type&access_token={urllib.parse.quote(token)}"
         data = _http_json(url)
@@ -216,6 +246,7 @@ class InstagramClient:
             "id": resolved_id,
             "username": data.get("username", ""),
             "account_type": data.get("account_type", ""),
+            "auth_mode": "instagram",
             "raw": data,
         }
 
