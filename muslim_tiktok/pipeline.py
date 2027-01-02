@@ -113,6 +113,67 @@ def _format_viral_caption(meta: dict[str, Any]) -> str:
     return f"{caption} Type 'Ameen' if this reached you at the right time. ({verse_ref})\n\n{hashtags}"
 
 
+def _ig_uploaded_file(state_dir: Path) -> Path:
+    return state_dir / "ig_uploaded.json"
+
+
+def _load_ig_uploaded(state_dir: Path) -> set[str]:
+    path = _ig_uploaded_file(state_dir)
+    if not path.is_file():
+        return set()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return set(str(x) for x in data) if isinstance(data, list) else set()
+    except ValueError:
+        return set()
+
+
+def _mark_ig_uploaded(state_dir: Path, slug: str) -> None:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    uploaded = _load_ig_uploaded(state_dir)
+    uploaded.add(slug)
+    _ig_uploaded_file(state_dir).write_text(json.dumps(sorted(uploaded), indent=2), encoding="utf-8")
+
+
+def _discover_output_bundles(output_dir: Path) -> list[dict[str, Any]]:
+    """Scan output/*/ for rendered MP4 videos and their matching metadata.json."""
+    if not output_dir.is_dir():
+        return []
+    bundles: list[dict[str, Any]] = []
+    for folder in sorted(output_dir.iterdir()):
+        if not folder.is_dir():
+            continue
+        mp4s = sorted(folder.glob("*.mp4"))
+        if not mp4s:
+            continue
+        mp4 = mp4s[0]
+        meta_path = folder / "metadata.json"
+        meta: dict[str, Any] = {}
+        if meta_path.is_file():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except ValueError:
+                meta = {}
+        topic_id = str(meta.get("script", {}).get("topic_id") or mp4.stem)
+        duration = meta.get("duration_sec", 0.0)
+        caption = (
+            _format_viral_caption(meta)
+            if meta.get("script")
+            else "Take a breath and remember Allah today. Type 'Ameen' if this reached you at the right time.\n\n#islam #quran #islamicreminders #muslimreels #tawakkul"
+        )
+        bundles.append(
+            {
+                "slug": folder.name,
+                "topic_id": topic_id,
+                "duration_sec": duration,
+                "video_path": mp4,
+                "caption": caption,
+                "verse_ref": str(meta.get("script", {}).get("verse_ref") or ""),
+            }
+        )
+    return bundles
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="muslim-tiktok-bot",
@@ -124,6 +185,25 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("verify-all", help="Audit all curated Arabic Quran verses live against official Quran.com v4 API.")
     sub.add_parser("ig-check", help="Verify your Instagram Access Token and display your connected IG account ID.")
     sub.add_parser("ig-refresh", help="Refresh your 60-day Instagram long-lived access token.")
+    sub.add_parser("ig-list", help="List all rendered local MP4 videos in output/ and show Instagram upload status.")
+
+    ig_sync = sub.add_parser(
+        "ig-sync",
+        help="Publish already-rendered videos from output/ to Instagram Reels with exact captions & duplicate protection.",
+    )
+    ig_sync.add_argument(
+        "--only",
+        default=None,
+        help="Comma-separated numbers from ig-list to upload (e.g. --only 1,3,5).",
+    )
+    ig_sync.add_argument(
+        "--latest-per-topic",
+        action="store_true",
+        help="Upload only the newest rendered version of each unique topic (skips earlier retries).",
+    )
+    ig_sync.add_argument("--limit", type=int, default=0, help="Max number of Reels to publish in this run (0 = no limit).")
+    ig_sync.add_argument("--delay", type=int, default=15, help="Seconds to wait between Reels (default: 15).")
+    ig_sync.add_argument("--dry-run", action="store_true", help="Preview which videos would be posted without publishing.")
 
     gen = sub.add_parser("generate", help="Generate a 9:16 video locally without uploading.")
     gen.add_argument("--topic", default=None, help="Explicit topic ID (default: auto-rotate next unused topic).")
@@ -219,6 +299,67 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(refreshed, indent=2, ensure_ascii=False))
         return 0
 
+    if args.command == "ig-list":
+        bundles = _discover_output_bundles(settings.output_dir)
+        uploaded = _load_ig_uploaded(settings.state_dir)
+        if not bundles:
+            print(f"No rendered videos found in {settings.output_dir.resolve()}.")
+            return 0
+        for idx, b in enumerate(bundles, start=1):
+            status = "UPLOADED" if b["slug"] in uploaded else "NEW     "
+            print(
+                f"{idx:02d}. [{status}] | {b['slug']:<42} | {b['duration_sec']:>5.1f}s | {b['verse_ref']}"
+            )
+        return 0
+
+    if args.command == "ig-sync":
+        import time
+
+        bundles = _discover_output_bundles(settings.output_dir)
+        uploaded = _load_ig_uploaded(settings.state_dir)
+        if not bundles:
+            print(f"No rendered videos found in {settings.output_dir.resolve()}.")
+            return 0
+
+        if args.only:
+            chosen_indices = {int(x.strip()) for x in args.only.split(",") if x.strip().isdigit()}
+            selected = [b for idx, b in enumerate(bundles, start=1) if idx in chosen_indices]
+        else:
+            if args.latest_per_topic:
+                latest_by_topic: dict[str, dict[str, Any]] = {}
+                for b in bundles:
+                    latest_by_topic[b["topic_id"]] = b
+                selected = list(latest_by_topic.values())
+            else:
+                selected = bundles
+            selected = [b for b in selected if b["slug"] not in uploaded]
+
+        if args.limit and args.limit > 0:
+            selected = selected[: args.limit]
+
+        if not selected:
+            print("Nothing new to upload to Instagram Reels (all selected videos are already uploaded).")
+            return 0
+
+        results: list[dict[str, Any]] = []
+        for pos, b in enumerate(selected, start=1):
+            print(f"\n[IG Sync {pos}/{len(selected)}] Publishing {b['slug']} ({b['duration_sec']:.1f}s)...", flush=True)
+            res = publish_instagram_bundle(
+                settings=settings,
+                video_path=b["video_path"],
+                caption=b["caption"],
+                dry_run=args.dry_run,
+            )
+            results.append({"slug": b["slug"], "topic_id": b["topic_id"], "result": res})
+            if not args.dry_run:
+                _mark_ig_uploaded(settings.state_dir, b["slug"])
+            if pos < len(selected) and not args.dry_run and args.delay > 0:
+                print(f"[IG Sync] Waiting {args.delay}s before next Reel...", flush=True)
+                time.sleep(args.delay)
+
+        print(json.dumps(results, indent=2, ensure_ascii=False))
+        return 0
+
     if args.command in ("auth", "auth-server"):
         scopes = tuple(s.strip() for s in args.scopes.split(",") if s.strip())
         run_oauth_login_flow(settings, scopes=scopes)
@@ -288,6 +429,8 @@ def main(argv: list[str] | None = None) -> int:
                 video_url=args.video_url,
                 dry_run=args.dry_run,
             )
+            if not args.dry_run:
+                _mark_ig_uploaded(settings.state_dir, video_path.parent.name)
 
         if not args.dry_run:
             mark_topic_used(settings.state_dir, meta["script"]["topic_id"])
