@@ -407,9 +407,9 @@ def _render_frame(
             r = rad * scale
             draw.ellipse([ex - r, ey - r, ex + r, ey + r], fill=(accent[0], accent[1], accent[2], a))
 
-    # 2. Opening 0.55s Pattern-Interrupt Soft Golden Flash (locks attention on Frame 1!)
-    if t < 0.55:
-        flash_alpha = int(52 * (1.0 - t / 0.55) ** 2)
+    # 2. Opening 0.45s Pattern-Interrupt Subtle Golden Sheen (drawn behind text)
+    if t < 0.45:
+        flash_alpha = int(28 * (1.0 - t / 0.45) ** 2)
         draw.rectangle([0, 0, width, height], fill=(accent_bright[0], accent_bright[1], accent_bright[2], flash_alpha))
 
     # 3. Top retention progress bar
@@ -426,8 +426,9 @@ def _render_frame(
     )
 
     # 4. Smooth cinematic scene cross-fade (280ms in, 200ms out)
+    # Hook starts at 100% opacity on Frame 0 so TikTok scrollers & cover frames see crisp text + gold highlight immediately.
     local_t = max(0.0, t - scene.start_sec)
-    fade_in = min(1.0, local_t / 0.28)
+    fade_in = 1.0 if scene.kind == "hook" else min(1.0, local_t / 0.28)
     fade_out = min(1.0, max(0.0, (scene.end_sec - t) / 0.20))
     alpha_f = max(0.0, min(1.0, min(fade_in, fade_out)))
     text_alpha = int(255 * alpha_f)
