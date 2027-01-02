@@ -360,37 +360,43 @@ class InstagramClient:
         token = self._require_token()
         headers = {"Authorization": f"Bearer {token}"}
 
-        # Step 1: Create Reels media container (either via public video_url or Facebook resumable upload)
+        # Step 1: Create Reels media container (try direct rupload on Facebook Login, auto-fallback to temp HTTPS video_url)
+        container_id = ""
         if use_resumable:
-            create_payload: dict[str, Any] = {
-                "media_type": "REELS",
-                "upload_type": "resumable",
-                "caption": trimmed_caption,
-                "share_to_feed": share_to_feed,
-                "thumb_offset": 100,
-            }
-            container_resp = _http_json(container_endpoint, method="POST", headers=headers, json_body=create_payload)
-            container_id = str(container_resp.get("id", "")).strip()
-            if not container_id:
-                raise InstagramAPIError(f"Instagram did not return a container ID: {container_resp}")
+            try:
+                create_payload: dict[str, Any] = {
+                    "media_type": "REELS",
+                    "upload_type": "resumable",
+                    "caption": trimmed_caption,
+                    "share_to_feed": share_to_feed,
+                    "thumb_offset": 100,
+                }
+                container_resp = _http_json(container_endpoint, method="POST", headers=headers, json_body=create_payload)
+                candidate_id = str(container_resp.get("id", "")).strip()
+                if not candidate_id:
+                    raise InstagramAPIError(f"Instagram did not return a container ID: {container_resp}")
 
-            # Upload local MP4 bytes directly to Meta's rupload server
-            file_bytes = video_path.read_bytes()
-            upload_url = f"{FACEBOOK_RUPLOAD_BASE}/{container_id}"
-            print(f"[Instagram] Uploading {len(file_bytes) / (1024 * 1024):.1f} MB to rupload.facebook.com...", flush=True)
-            _http_json(
-                upload_url,
-                method="POST",
-                headers={
-                    "Authorization": f"OAuth {token}",
-                    "offset": "0",
-                    "file_size": str(len(file_bytes)),
-                    "Content-Type": "application/octet-stream",
-                },
-                raw_body=file_bytes,
-                timeout=300,
-            )
-        else:
+                # Upload local MP4 bytes directly to Meta's rupload server
+                file_bytes = video_path.read_bytes()
+                upload_url = f"{FACEBOOK_RUPLOAD_BASE}/{candidate_id}"
+                print(f"[Instagram] Uploading {len(file_bytes) / (1024 * 1024):.1f} MB directly to rupload.facebook.com...", flush=True)
+                _http_json(
+                    upload_url,
+                    method="POST",
+                    headers={
+                        "Authorization": f"OAuth {token}",
+                        "offset": "0",
+                        "file_size": str(len(file_bytes)),
+                        "Content-Type": "application/octet-stream",
+                    },
+                    raw_body=file_bytes,
+                    timeout=300,
+                )
+                container_id = candidate_id
+            except InstagramAPIError as exc:
+                print(f"[Instagram] Direct rupload failed ({exc}); falling back to temporary HTTPS URL...", flush=True)
+
+        if not container_id:
             public_url = (video_url or "").strip() or stage_video_to_temp_https_url(video_path)
             create_payload = {
                 "media_type": "REELS",
