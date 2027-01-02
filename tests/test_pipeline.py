@@ -25,7 +25,22 @@ from muslim_tiktok.tiktok_api import (
 
 class TestMuslimTikTokPipeline(unittest.TestCase):
     def test_all_curated_topics_have_verified_refs_and_arabic_segments(self) -> None:
+        import re
+
         self.assertGreaterEqual(len(CURATED_TOPICS), 8)
+        forbidden_english_tts_terms = (
+            "wudu",
+            "dhikr",
+            "rizq",
+            "barakah",
+            "fajr",
+            "dua",
+            "duas",
+            "khayr",
+            "sabr",
+            "tawakkul",
+            "istighfar",
+        )
         for topic in CURATED_TOPICS:
             self.assertTrue(topic.hook.strip())
             self.assertTrue(topic.verse_arabic.strip())
@@ -37,6 +52,12 @@ class TestMuslimTikTokPipeline(unittest.TestCase):
             self.assertIn(":", topic.quran_verse_key)
             self.assertGreaterEqual(len(topic.body_segments), 3)
             self.assertGreaterEqual(len(topic.hashtags), 4)
+            spoken_en = " ".join([topic.hook, *topic.body_segments, topic.dhikr_intro_en, topic.cta]).lower()
+            for term in forbidden_english_tts_terms:
+                self.assertIsNone(
+                    re.search(rf"\b{term}\b", spoken_en),
+                    f"Topic '{topic.id}' contains Romanized Arabic term '{term}' in spoken English!",
+                )
 
     def test_script_beats_route_arabic_and_quran_separately_from_english(self) -> None:
         with TemporaryDirectory() as tmp:

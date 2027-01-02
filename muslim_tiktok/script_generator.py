@@ -151,12 +151,14 @@ def _enhance_with_openai(topic: ContentTopic, settings: Settings) -> dict[str, A
         return None
 
     system_prompt = (
-        "You write deeply emotional, heartfelt, late-night English TikTok scripts for Muslims. "
-        "NEVER include Romanized Arabic words inside the English lines (Arabic is voiced separately). "
-        "NEVER alter Quranic verses. Return strict JSON with keys: "
+        "You write deeply emotional, heartfelt, authentic English TikTok & Instagram Reels scripts for Muslims. "
+        "Match the topic's natural mood (do NOT force 'late-night' or 'midnight' unless the topic is explicitly about night). "
+        "NEVER include Romanized Arabic words inside the English spoken lines (no 'wudu', 'dhikr', 'rizq', 'barakah', 'fajr', 'dua', 'khayr', 'sabr', 'tawakkul' — use pure natural English like 'prayer', 'blessings', 'remembrance', 'provision', 'patience' so the English voice pronounces every word cleanly; Arabic is voiced separately by a native Arabic speaker). "
+        "NEVER alter Quranic verses, NEVER invent or quote Hadith, and NEVER issue Fiqh/halal/haram rulings. "
+        "Return strict JSON with keys: "
         "hook (1 intimate second-person line, max 16 words), "
         "body_segments (array of 3 poetic heartfelt English lines, max 16 words each), "
-        "cta (1 warm save/share line), caption (short English TikTok caption)."
+        "cta (1 warm save/share line), caption (short English caption)."
     )
     user_prompt = (
         f"Category: {topic.category} ({topic.episode})\n"
@@ -208,9 +210,11 @@ def _enhance_with_gemini(topic: ContentTopic, settings: Settings) -> dict[str, A
         return None
 
     prompt = (
-        "Write a deeply emotional, heartfelt, late-night English TikTok script for Muslims. "
-        "NEVER include Romanized Arabic words inside the English lines (Arabic is voiced separately). "
-        f"Fixed Verified Verse ({topic.verse_ref}): \"{topic.verse_text}\". "
+        "Write a deeply emotional, heartfelt, authentic English TikTok & Instagram Reels script for Muslims. "
+        "Match the topic's natural mood (do NOT force 'late-night' or 'midnight' unless the topic is explicitly about night). "
+        "NEVER include Romanized Arabic words inside the English spoken lines (no 'wudu', 'dhikr', 'rizq', 'barakah', 'fajr', 'dua', 'khayr', 'sabr', 'tawakkul' — Arabic is voiced separately by a native Arabic speaker). "
+        "NEVER alter Quranic verses, NEVER invent Hadith quotes, and NEVER issue Fiqh rulings. "
+        f"Category: {topic.category}. Fixed Verified Verse ({topic.verse_ref}): \"{topic.verse_text}\". "
         f"Reference hook: {topic.hook}. Reference lines: {list(topic.body_segments)}. "
         "Return ONLY valid JSON with keys: hook (string), body_segments (array of 3 short poetic strings), "
         "cta (string), caption (string)."

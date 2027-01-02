@@ -455,16 +455,17 @@ def _render_frame(
 
     # 5. Scene typography: Bilingual Velvet Card (Quran/Arabic) vs Kinetic 3-5 Word Captions (English)
     if scene.kind in ("quran", "arabic_dhikr") and scene.text_ar:
-        ar_font = fonts["arabic"]
-        tr_font = fonts["translation"]
-        ar_lines = _wrap_arabic_lines(scene.text_ar, ar_font, int(width * 0.74), draw)
+        is_long_ayah = len(scene.text_ar.split()) >= 15 or len(scene.text_en.split()) >= 26
+        ar_font = fonts.get("arabic_compact", fonts["arabic"]) if is_long_ayah else fonts["arabic"]
+        tr_font = fonts.get("translation_compact", fonts["translation"]) if is_long_ayah else fonts["translation"]
+        ar_lines = _wrap_arabic_lines(scene.text_ar, ar_font, int(width * 0.78), draw)
         tr_words = scene.text_en.split()
-        tr_lines = _wrap_words(tr_words, tr_font, int(width * 0.74), draw)
+        tr_lines = _wrap_words(tr_words, tr_font, int(width * 0.78), draw)
 
         ar_sample = draw.textbbox((0, 0), "اللَّهِ", font=ar_font)
-        ar_line_h = int(max(40 * scale, (ar_sample[3] - ar_sample[1]) * 1.62))
+        ar_line_h = int(max(36 * scale, (ar_sample[3] - ar_sample[1]) * (1.46 if is_long_ayah else 1.62)))
         tr_sample = draw.textbbox((0, 0), "Ag", font=tr_font)
-        tr_line_h = int((tr_sample[3] - tr_sample[1]) * 1.48)
+        tr_line_h = int((tr_sample[3] - tr_sample[1]) * (1.36 if is_long_ayah else 1.48))
 
         ar_block_h = len(ar_lines) * ar_line_h
         tr_block_h = len(tr_lines) * tr_line_h
@@ -740,7 +741,9 @@ def render_tiktok_video(
         "hook": _load_font("sans_bold", max(26, int(62 * scale))),
         "kinetic": _load_font("sans_bold", max(26, int(60 * scale))),
         "arabic": _load_font("arabic", max(26, int(58 * scale))),
+        "arabic_compact": _load_font("arabic", max(22, int(46 * scale))),
         "translation": _load_font("serif_italic", max(20, int(38 * scale))),
+        "translation_compact": _load_font("serif_italic", max(17, int(32 * scale))),
         "badge": _load_font("sans_bold", max(15, int(28 * scale))),
         "small": _load_font("sans_regular", max(14, int(27 * scale))),
         "tiny": _load_font("sans_regular", max(12, int(20 * scale))),
